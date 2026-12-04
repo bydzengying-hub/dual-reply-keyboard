@@ -6,37 +6,54 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.jev.simple.R
 import com.jev.simple.ui.Ui
 
 /**
  * 轻量透明悬浮窗：
- *   1. 输入模式（默认）：在半透明浮层内提供 EditText，自动切换并呼出系统常规拼音/英/匈键盘；
+ *   1. 输入模式（默认）：在屏幕中上方停靠的半透明浮层内提供 EditText，自动切换并呼出系统常规拼音/英/匈键盘；
+ *      通过 WindowInsetsCompat.Type.ime() + 可视区域双保险适配键盘高度，确保输入卡片绝不被软键盘遮挡；
  *      点「确定并生成」后立刻触发后台 SSE 生成，并弹出系统输入法列表供用户点选切回「双版回信键盘」。
  *   2. 权限模式（EXTRA_REQUEST_VOICE_PERMISSION）：仅向系统申请 RECORD_AUDIO 权限，用完即退出。
  */
 class HintInputActivity : AppCompatActivity() {
 
+    private var rootFrame: FrameLayout? = null
+    private var cardView: LinearLayout? = null
     private var editText: EditText? = null
     private var editorContentView: LinearLayout? = null
     private var returnPromptView: LinearLayout? = null
     private var isPermissionMode = false
     private var submittedState = false
+    private var lastInsets: WindowInsetsCompat? = null
+    private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+
+    private val refocusRunnable = Runnable {
+        if (!submittedState && !isPermissionMode && !isFinishing && !isDestroyed) {
+            focusInputAndShowKeyboard()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +70,8 @@ class HintInputActivity : AppCompatActivity() {
             return
         }
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
@@ -78,6 +97,7 @@ class HintInputActivity : AppCompatActivity() {
             return
         }
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         isPermissionMode = false
         submittedState = false
         val initialHint = intent.getStringExtra(EXTRA_INITIAL_HINT).orEmpty()
@@ -90,17 +110,21 @@ class HintInputActivity : AppCompatActivity() {
         if (isPermissionMode) return
         HintBridge.isHintActivityVisible = true
         if (!submittedState) {
-            val input = editText ?: return
-            HintBridge.markSwitchToRegularKeyboard()
-            input.post {
-                input.requestFocus()
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-            }
+            editText?.post { focusInputAndShowKeyboard() }
+            editText?.removeCallbacks(refocusRunnable)
+            editText?.postDelayed(refocusRunnable, 250L)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isPermissionMode && !submittedState) {
+            editText?.post { focusInputAndShowKeyboard() }
         }
     }
 
     override fun onPause() {
+        editText?.removeCallbacks(refocusRunnable)
         super.onPause()
         if (!isPermissionMode) {
             HintBridge.isHintActivityVisible = false
@@ -108,6 +132,8 @@ class HintInputActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        editText?.removeCallbacks(refocusRunnable)
+        detachGlobalLayoutListener()
         HintBridge.onHintActivityDestroyed(this)
         super.onDestroy()
     }
@@ -130,8 +156,34 @@ class HintInputActivity : AppCompatActivity() {
         }
     }
 
+    private fun focusInputAndShowKeyboard() {
+        if (isPermissionMode || submittedState || isFinishing || isDestroyed) return
+        val input = editText ?: return
+        if (!input.hasFocus()) {
+            input.requestFocus()
+            val len = input.text?.length ?: 0
+            if (input.selectionStart < 0 || input.selectionEnd < 0) {
+                input.setSelection(len)
+            }
+        }
+        runCatching {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+        runCatching {
+            WindowInsetsControllerCompat(window, input).show(WindowInsetsCompat.Type.ime())
+        }
+    }
+
     private fun buildUi(initialHint: String, contextPreview: String) {
-        val rootFrame = FrameLayout(this).apply {
+        detachGlobalLayoutListener()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        rootFrame = root
+
+        val stage = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener {
                 if (!submittedState) finish()
@@ -146,8 +198,9 @@ class HintInputActivity : AppCompatActivity() {
                 Ui.dp(this@HintInputActivity, 12),
             )
             isClickable = true
-            isFocusable = true
+            isFocusable = false
         }
+        cardView = card
 
         // ---- 正常输入界面 ----
         val editorCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -190,6 +243,9 @@ class HintInputActivity : AppCompatActivity() {
             setText(initialHint)
             setSelection(initialHint.length)
             textSize = 14f
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isEnabled = true
             setTextColor(Ui.color(this@HintInputActivity, R.color.text_primary))
             setHintTextColor(Ui.color(this@HintInputActivity, R.color.text_secondary))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -229,8 +285,12 @@ class HintInputActivity : AppCompatActivity() {
         editorCol.addView(Ui.space(this, 10))
 
         val pasteBtn = Ui.button(this, "粘贴", false, 12f).apply {
-            setPadding(Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6),
-                Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6))
+            setPadding(
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+            )
             setOnClickListener {
                 val clip = readClipboardOnce()
                 if (clip.isEmpty()) {
@@ -245,20 +305,32 @@ class HintInputActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 0.75f)
         }
         val clearBtn = Ui.button(this, "清空", false, 12f).apply {
-            setPadding(Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6),
-                Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6))
+            setPadding(
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+            )
             setOnClickListener { input.setText("") }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 0.75f)
         }
         val cancelBtn = Ui.button(this, "取消", false, 12f).apply {
-            setPadding(Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6),
-                Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6))
+            setPadding(
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+            )
             setOnClickListener { finish() }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 0.75f)
         }
         val submitBtn = Ui.button(this, "确定并生成", true, 13f).apply {
-            setPadding(Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6),
-                Ui.dp(this@HintInputActivity, 8), Ui.dp(this@HintInputActivity, 6))
+            setPadding(
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 6),
+            )
             setOnClickListener { submitHint() }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 1.35f)
         }
@@ -322,18 +394,104 @@ class HintInputActivity : AppCompatActivity() {
         val cardLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
         ).apply {
-            val m = Ui.dp(this@HintInputActivity, 12)
-            setMargins(m, m, m, Ui.dp(this@HintInputActivity, 16))
+            val side = Ui.dp(this@HintInputActivity, 12)
+            setMargins(side, Ui.dp(this@HintInputActivity, 36), side, Ui.dp(this@HintInputActivity, 12))
         }
-        rootFrame.addView(card, cardLp)
-        setContentView(rootFrame)
+        stage.addView(card, cardLp)
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(Color.TRANSPARENT)
+            addView(
+                stage,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        root.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(root)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            lastInsets = insets
+            applyInsetsLayout(insets)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            val curInsets = lastInsets ?: ViewCompat.getRootWindowInsets(window.decorView)
+            applyInsetsLayout(curInsets)
+        }
+        globalLayoutListener = listener
+        window.decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+
+        ViewCompat.requestApplyInsets(root)
+        input.post { focusInputAndShowKeyboard() }
+    }
+
+    private fun applyInsetsLayout(insets: WindowInsetsCompat?) {
+        val root = rootFrame ?: return
+        val card = cardView ?: return
+        val decor = window.decorView
+
+        val sysBars = insets?.getInsets(WindowInsetsCompat.Type.systemBars())
+        val ime = insets?.getInsets(WindowInsetsCompat.Type.ime())
+
+        val rect = Rect()
+        decor.getWindowVisibleDisplayFrame(rect)
+        val decorHeight = if (decor.height > 0) decor.height else resources.displayMetrics.heightPixels
+        val visibleDiff = (decorHeight - rect.bottom).coerceAtLeast(0)
+        val visibleFrameImeBottom = if (visibleDiff > Ui.dp(this, 100)) visibleDiff else 0
+
+        val leftPad = sysBars?.left ?: 0
+        val rightPad = sysBars?.right ?: 0
+        val topPad = maxOf(sysBars?.top ?: 0, rect.top.coerceAtLeast(0).takeIf { (sysBars?.top ?: 0) == 0 && it < Ui.dp(this, 80) } ?: 0)
+        val bottomPad = maxOf(sysBars?.bottom ?: 0, ime?.bottom ?: 0, visibleFrameImeBottom)
+
+        if (root.paddingLeft != leftPad ||
+            root.paddingTop != topPad ||
+            root.paddingRight != rightPad ||
+            root.paddingBottom != bottomPad
+        ) {
+            root.setPadding(leftPad, topPad, rightPad, bottomPad)
+        }
+
+        val availH = (decorHeight - topPad - bottomPad).coerceAtLeast(0)
+        val desiredTopMargin = if (availH > 0 && availH < Ui.dp(this, 340)) {
+            Ui.dp(this, 12)
+        } else {
+            Ui.dp(this, 36)
+        }
+        val lp = card.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null && lp.topMargin != desiredTopMargin) {
+            lp.topMargin = desiredTopMargin
+            card.layoutParams = lp
+        }
+    }
+
+    private fun detachGlobalLayoutListener() {
+        val listener = globalLayoutListener ?: return
+        globalLayoutListener = null
+        val vto = window?.decorView?.viewTreeObserver
+        if (vto != null && vto.isAlive) {
+            vto.removeOnGlobalLayoutListener(listener)
+        }
     }
 
     private fun submitHint() {
         val text = editText?.text?.toString().orEmpty().trim()
         submittedState = true
+        editText?.removeCallbacks(refocusRunnable)
         HintBridge.isHintActivityVisible = false
         HintBridge.submitHintFromPopup(text, this)
 

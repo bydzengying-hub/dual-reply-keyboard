@@ -51,7 +51,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 双版回信键盘 v1.3.0：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
+ * 双版回信键盘 v1.3.1：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
  *
  * 核心体验：
  *   1. 切出键盘检测到新复制消息自动 SSE 流式生成，~1 秒先弹出「⚡ 简略版」，随后补齐「📄 全面版」。
@@ -1421,6 +1421,7 @@ class JevImeService : InputMethodService() {
             lastClipboardReq.isNotEmpty() -> lastClipboardReq
             else -> readClipboardText()
         }
+        HintBridge.markSwitchToRegularKeyboard()
         runCatching {
             startActivity(
                 Intent(this, HintInputActivity::class.java)
