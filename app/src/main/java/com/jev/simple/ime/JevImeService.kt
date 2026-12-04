@@ -9,6 +9,8 @@ import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -34,6 +36,7 @@ import com.jev.simple.core.ImeStatus
 import com.jev.simple.core.IntentHintState
 import com.jev.simple.core.JevPipeline
 import com.jev.simple.core.JevStore
+import com.jev.simple.core.PendingHintSession
 import com.jev.simple.core.RefineAction
 import com.jev.simple.core.ReplyIntent
 import com.jev.simple.core.ReplyLanguage
@@ -51,11 +54,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 双版回信键盘 v1.3.1：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
+ * 双版回信键盘 v1.3.2：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
  *
  * 核心体验：
  *   1. 切出键盘检测到新复制消息自动 SSE 流式生成，~1 秒先弹出「⚡ 简略版」，随后补齐「📄 全面版」。
- *   2. 简略版正上方固定「意图要点输入框」：点输入框弹出轻量悬浮窗调常规键盘打字，或点 🎤 直接语音说要点，说完立刻重生成。
+ *   2. 简略版正上方固定「意图要点输入框」：点输入框弹出轻量悬浮窗调常规键盘打字，要点与后台生成由进程级 HintBridge 托管，切回后自动显示已填要点与新生成回复并保持回信键盘展开；或点 🎤 直接语音说要点。
  *   3. 默认生成纯净外语/中文正文，卡片旁提供一键「查中文」与「译对方」按需核对；填入永远只插纯净正文。
  *   4. 结果页内直接支持切换「意图 / 语气 / 语言（同对方·中文·EN·HU）」重生成，无需返回。
  */
@@ -86,9 +89,16 @@ class JevImeService : InputMethodService() {
     private var lastPolishReq: String = ""
 
     private val hintState = IntentHintState()
+    private var pendingShowSelfUntilMs: Long = 0L
+    private var attachedBgSeq: Long = 0L
+    private var lastSyncedSessionUpdatedAtMs: Long = 0L
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceListening: Boolean = false
     private var voicePartialText: String = ""
+
+    private val bridgeListener: (Long, DualReplyResult) -> Unit = { seq, res ->
+        handleBridgeBgResult(seq, res)
+    }
 
     private var stageLabel: TextView? = null
     private var flashTarget: TextView? = null
@@ -149,9 +159,8 @@ class JevImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         JevStore.init(this)
-        HintBridge.hintSubmitListener = { submitted ->
-            handleHintSubmittedFromPopup(submitted)
-        }
+        HintBridge.imeResultListener = bridgeListener
+        syncFromHintBridgeIfNeeded()
     }
 
     override fun onCreateInputView(): View {
@@ -196,8 +205,17 @@ class JevImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        syncFromHintBridgeIfNeeded()
         if (HintBridge.consumeWaitingReturnToIme()) {
+            HintBridge.clearSwitchToRegularKeyboard()
             HintBridge.finishHintActivity()
+            pendingShowSelfUntilMs = System.currentTimeMillis() + 2_500L
+            runCatching { requestShowSelf(0) }
+        } else if (attribute?.packageName != packageName && System.currentTimeMillis() <= pendingShowSelfUntilMs) {
+            pendingShowSelfUntilMs = 0L
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching { requestShowSelf(0) }
+            }, 80L)
         }
     }
 
@@ -208,9 +226,14 @@ class JevImeService : InputMethodService() {
             lastInsertedText = null
         }
 
-        // 1) 从悬浮输入框点击「确定并生成」选回本键盘：关闭悬浮窗并直接展示已起跑的结果页
-        if (HintBridge.consumeWaitingReturnToIme()) {
+        syncFromHintBridgeIfNeeded()
+
+        // 1) 从悬浮输入框点击「确定并生成」选回本键盘：关闭悬浮窗并直接展示已恢复要点的结果页
+        val justReturned = HintBridge.consumeWaitingReturnToIme()
+        if (justReturned) {
+            HintBridge.clearSwitchToRegularKeyboard()
             HintBridge.finishHintActivity()
+            pendingShowSelfUntilMs = 0L
             render()
             return
         }
@@ -239,10 +262,13 @@ class JevImeService : InputMethodService() {
         val hintCleared = hintState.onClipboardObserved(clip)
         if (hintCleared) {
             lastUserHintReq = null
+            HintBridge.updatePersistedHint(this, null)
         }
 
+        val returningFromHint = System.currentTimeMillis() <= pendingShowSelfUntilMs
         val cfg = JevStore.loadConfig()
-        if (cfg.autoGenerateOnNewClipboard &&
+        if (!returningFromHint &&
+            cfg.autoGenerateOnNewClipboard &&
             JevPipeline(cfg).isConfigured &&
             !isSensitiveField(info) &&
             mode != Mode.LOADING &&
@@ -261,12 +287,19 @@ class JevImeService : InputMethodService() {
             }
         }
 
-        if (mode == Mode.IDLE) {
-            render()
-        } else if (mode == Mode.RESULT) {
-            currentResult?.let { updateResultViewsInPlace(it) }
-            updateIntentHintBarInPlace()
-            root.post { refit() }
+        when (mode) {
+            Mode.IDLE -> render()
+            Mode.RESULT -> {
+                if (briefBodyView == null) {
+                    render()
+                } else {
+                    currentResult?.let { updateResultViewsInPlace(it) }
+                    updateIntentHintBarInPlace()
+                    root.post { refit() }
+                }
+            }
+            Mode.LOADING, Mode.ERROR -> render()
+            Mode.REFINE -> updateIntentHintBarInPlace()
         }
     }
 
@@ -276,7 +309,9 @@ class JevImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
-        HintBridge.hintSubmitListener = null
+        if (HintBridge.imeResultListener === bridgeListener) {
+            HintBridge.imeResultListener = null
+        }
         stopVoiceListening(cancelRecognizer = true)
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
@@ -714,6 +749,7 @@ class JevImeService : InputMethodService() {
             setOnClickListener {
                 hintState.clear()
                 lastUserHintReq = null
+                HintBridge.updatePersistedHint(this@JevImeService, null)
                 updateIntentHintBarInPlace()
                 flash("已清空要点 · 点「换一版」可按无要点重生成", R.color.text_secondary)
             }
@@ -803,6 +839,7 @@ class JevImeService : InputMethodService() {
         val clip = readClipboardText()
         if (hintState.onClipboardObserved(clip)) {
             lastUserHintReq = null
+            HintBridge.updatePersistedHint(this, null)
         }
         val fieldText = readInputFieldText()
 
@@ -1415,28 +1452,131 @@ class JevImeService : InputMethodService() {
     private fun currentContextClipboard(): String =
         lastClipboardReq.ifEmpty { readClipboardText() }
 
-    private fun launchHintInputPopup() {
-        val ctxText = when {
-            lastAction == LastAction.POLISH && lastPolishReq.isNotEmpty() -> lastPolishReq
-            lastClipboardReq.isNotEmpty() -> lastClipboardReq
-            else -> readClipboardText()
+    private fun buildCurrentHintSession(hintOverride: String = hintState.hint): PendingHintSession {
+        val isPolish = lastAction == LastAction.POLISH && lastPolishReq.isNotEmpty()
+        val sourceText = if (isPolish) lastPolishReq else currentContextClipboard()
+        return PendingHintSession(
+            hint = hintOverride.trim(),
+            sourceAction = if (isPolish) PendingHintSession.ACTION_POLISH else PendingHintSession.ACTION_CLIPBOARD,
+            sourceText = sourceText,
+            intentId = selectedIntent.id,
+            styleId = selectedStyleOverride?.id,
+            languageId = selectedLanguageOverride?.id,
+            pendingGenerate = false,
+        )
+    }
+
+    private fun syncFromHintBridgeIfNeeded() {
+        val session = HintBridge.getOrRestoreSession(this) ?: return
+        if (session.updatedAtMs != lastSyncedSessionUpdatedAtMs || hintState.hint != session.hint) {
+            hintState.restoreFrom(session)
+            lastSyncedSessionUpdatedAtMs = session.updatedAtMs
+            lastUserHintReq = hintState.hint.ifEmpty { null }
         }
-        HintBridge.markSwitchToRegularKeyboard()
+        selectedIntent = ReplyIntent.fromId(session.intentId)
+        selectedStyleOverride = session.styleId?.let { ReplyStyle.fromId(it) }
+        selectedLanguageOverride = session.languageId?.let { ReplyLanguage.fromId(it) }
+
+        val bgRes = HintBridge.latestBgResult
+        val bgSeq = HintBridge.latestBgSessionSeq
+        val hasBridgeGeneration = (bgRes != null) || session.pendingGenerate
+
+        if (session.sourceText.isNotBlank()) {
+            if (session.sourceAction == PendingHintSession.ACTION_POLISH) {
+                lastAction = LastAction.POLISH
+                lastPolishReq = session.sourceText
+            } else {
+                lastAction = LastAction.CLIPBOARD
+                lastClipboardReq = session.sourceText
+                if (hasBridgeGeneration) {
+                    lastAutoTriggeredClipboard = session.sourceText
+                }
+            }
+        }
+
+        if (bgRes != null && bgSeq > attachedBgSeq) {
+            handleBridgeBgResult(bgSeq, bgRes)
+            return
+        }
+
+        if (session.pendingGenerate && session.sourceText.isNotBlank()) {
+            HintBridge.markPendingGenerateConsumed(this)
+            val effectiveHint = hintState.hint.ifEmpty { null }
+            if (session.sourceAction == PendingHintSession.ACTION_POLISH) {
+                runPolishGeneration(session.sourceText, effectiveHint)
+            } else {
+                runClipboardGeneration(session.sourceText, effectiveHint)
+            }
+            return
+        }
+
+        if (::root.isInitialized) {
+            updateIntentHintBarInPlace()
+        }
+    }
+
+    private fun handleBridgeBgResult(seq: Long, res: DualReplyResult) {
+        attachedBgSeq = seq
+        job?.cancel()
+        HintBridge.markPendingGenerateConsumed(this)
+        applyBridgeResult(res)
+    }
+
+    private fun applyBridgeResult(res: DualReplyResult) {
+        if (res.fatalError != null) {
+            errorText = res.fatalError
+            if (::contentHost.isInitialized) {
+                setMode(Mode.ERROR)
+            } else {
+                mode = Mode.ERROR
+            }
+            return
+        }
+
+        val prev = currentResult
+        val merged = if (prev != null && prev.sourceText == res.sourceText) {
+            res.copy(incomingZh = res.incomingZh.ifBlank { prev.incomingZh })
+        } else {
+            res
+        }
+        currentResult = merged
+
+        if (!::contentHost.isInitialized) {
+            if (mode != Mode.REFINE) {
+                mode = Mode.RESULT
+            }
+            return
+        }
+
+        if (mode == Mode.RESULT && briefBodyView != null) {
+            updateResultViewsInPlace(merged)
+            updateIntentHintBarInPlace()
+            val shouldRefit = (prev == null) ||
+                (prev.brief.isEmpty() && merged.brief.isNotEmpty()) ||
+                (prev.briefReady != merged.briefReady) ||
+                (prev.comprehensive.isEmpty() && merged.comprehensive.isNotEmpty()) ||
+                (prev.streaming && !merged.streaming) ||
+                (merged.comprehensive.length - prev.comprehensive.length >= 60) ||
+                (merged.brief.length - prev.brief.length >= 40)
+            if (shouldRefit) {
+                root.post { refit() }
+            }
+        } else if (mode != Mode.REFINE) {
+            setMode(Mode.RESULT)
+        }
+    }
+
+    private fun launchHintInputPopup() {
+        val session = buildCurrentHintSession()
+        HintBridge.prepareLaunchContext(this, session)
         runCatching {
             startActivity(
                 Intent(this, HintInputActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra(HintInputActivity.EXTRA_INITIAL_HINT, hintState.hint)
-                    .putExtra(HintInputActivity.EXTRA_CONTEXT_PREVIEW, ctxText),
+                    .putExtra(HintInputActivity.EXTRA_CONTEXT_PREVIEW, session.sourceText),
             )
         }
-    }
-
-    private fun handleHintSubmittedFromPopup(submittedText: String) {
-        hintState.setHint(submittedText, currentContextClipboard())
-        lastUserHintReq = hintState.hint.ifEmpty { null }
-        updateIntentHintBarInPlace()
-        triggerRegenerateForHint()
     }
 
     private fun triggerRegenerateForHint() {
@@ -1555,6 +1695,7 @@ class JevImeService : InputMethodService() {
                 }
                 hintState.setHint(recognized, currentContextClipboard())
                 lastUserHintReq = hintState.hint.ifEmpty { null }
+                HintBridge.updatePersistedHint(this@JevImeService, buildCurrentHintSession())
                 updateIntentHintBarInPlace()
                 triggerRegenerateForHint()
             }
@@ -1623,6 +1764,7 @@ class JevImeService : InputMethodService() {
         }
         if (hintState.onClipboardObserved(clip)) {
             lastUserHintReq = null
+            HintBridge.updatePersistedHint(this, null)
             updateIntentHintBarInPlace()
         }
         lastAutoTriggeredClipboard = clip
@@ -1638,6 +1780,7 @@ class JevImeService : InputMethodService() {
         lastClipboardReq = clip
         lastAutoTriggeredClipboard = clip
         lastUserHintReq = hint
+        HintBridge.recordLocalSession(this, buildCurrentHintSession())
 
         val cfg = JevStore.loadConfig()
         val pipeline = JevPipeline(cfg)
@@ -1717,6 +1860,7 @@ class JevImeService : InputMethodService() {
         lastAction = LastAction.POLISH
         lastPolishReq = draft
         lastUserHintReq = hint
+        HintBridge.recordLocalSession(this, buildCurrentHintSession())
 
         val cfg = JevStore.loadConfig()
         val pipeline = JevPipeline(cfg)

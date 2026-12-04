@@ -388,6 +388,7 @@ object JevStore {
     private const val FILE = "dualreply"
     private const val CONFIG_KEY = "dualreply.config.v1"
     private const val STATUS_KEY = "dualreply.ime.status.v1"
+    private const val HINT_SESSION_KEY = "dualreply.hint.session.v1"
 
     @Volatile
     private var appCtx: Context? = null
@@ -416,6 +417,19 @@ object JevStore {
 
     fun saveImeStatus(s: ImeStatus) {
         prefs.edit().putLong(STATUS_KEY, s.lastSeen).apply()
+    }
+
+    fun savePendingHintSession(session: PendingHintSession) {
+        prefs.edit().putString(HINT_SESSION_KEY, session.toJson().toString()).apply()
+    }
+
+    fun loadPendingHintSession(): PendingHintSession? {
+        val raw = prefs.getString(HINT_SESSION_KEY, null) ?: return null
+        return runCatching { PendingHintSession.fromJson(JSONObject(raw)) }.getOrNull()
+    }
+
+    fun clearPendingHintSession() {
+        prefs.edit().remove(HINT_SESSION_KEY).apply()
     }
 
     /** 密钥展示用掩码 */

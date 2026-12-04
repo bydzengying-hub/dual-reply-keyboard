@@ -444,4 +444,60 @@ class DualReplyCoreTest {
         assertTrue(jsonWithHint.contains("Holnap nem érek rá"))
         assertTrue(jsonWithHint.contains("改约下周一"))
     }
+
+    @Test
+    fun pendingHintSession_roundTripAndRestoreAcrossRecreate() {
+        val original = PendingHintSession(
+            hint = "  周四没空，改周五下午3点  ",
+            sourceAction = PendingHintSession.ACTION_CLIPBOARD,
+            sourceText = "Hey! Are you free Thursday afternoon?",
+            intentId = ReplyIntent.DECLINE.id,
+            styleId = ReplyStyle.WARM.id,
+            languageId = ReplyLanguage.EN.id,
+            pendingGenerate = true,
+            updatedAtMs = 1764850000000L,
+        )
+        val restoredSession = PendingHintSession.fromJson(original.toJson())
+        assertEquals("周四没空，改周五下午3点", restoredSession.hint)
+        assertEquals(PendingHintSession.ACTION_CLIPBOARD, restoredSession.sourceAction)
+        assertEquals("Hey! Are you free Thursday afternoon?", restoredSession.sourceText)
+        assertEquals(ReplyIntent.DECLINE.id, restoredSession.intentId)
+        assertEquals(ReplyStyle.WARM.id, restoredSession.styleId)
+        assertEquals(ReplyLanguage.EN.id, restoredSession.languageId)
+        assertTrue(restoredSession.pendingGenerate)
+        assertEquals(1764850000000L, restoredSession.updatedAtMs)
+
+        // 模拟 JevImeService 销毁重建后恢复 IntentHintState
+        val recreatedState = IntentHintState()
+        recreatedState.restoreFrom(restoredSession)
+        assertEquals("周四没空，改周五下午3点", recreatedState.hint)
+
+        // 观察到同一条对方消息时不清空
+        assertFalse(recreatedState.onClipboardObserved("Hey! Are you free Thursday afternoon?"))
+        assertEquals("周四没空，改周五下午3点", recreatedState.hint)
+
+        // 复制新的对方消息时自动清空旧要点
+        assertTrue(recreatedState.onClipboardObserved("Another brand new message"))
+        assertEquals("", recreatedState.hint)
+
+        // 验证 POLISH 模式序列化（含 null style/language 不会误变字符串 "null"）
+        val polishSession = PendingHintSession(
+            hint = "语气客气一点",
+            sourceAction = PendingHintSession.ACTION_POLISH,
+            sourceText = "I cannot attend tomorrow.",
+            intentId = ReplyIntent.AUTO.id,
+            styleId = null,
+            languageId = null,
+            pendingGenerate = false,
+        )
+        val restoredPolish = PendingHintSession.fromJson(polishSession.toJson())
+        assertEquals(PendingHintSession.ACTION_POLISH, restoredPolish.sourceAction)
+        assertEquals(null, restoredPolish.styleId)
+        assertEquals(null, restoredPolish.languageId)
+        val polishState = IntentHintState()
+        polishState.restoreFrom(restoredPolish)
+        assertEquals("语气客气一点", polishState.hint)
+        assertFalse(polishState.onClipboardObserved("Some random clipboard text"))
+        assertEquals("语气客气一点", polishState.hint)
+    }
 }

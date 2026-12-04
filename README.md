@@ -35,9 +35,9 @@
 ## 手机安装与启用步骤
 
 1. 下载并安装 APK（Android 8.0+，包名 `com.dualreply.keyboard`，可直接覆盖升级）：
-   - 下载地址：[dual-reply-keyboard-v1.3.1-debug.apk](apk/dual-reply-keyboard-v1.3.1-debug.apk)
+   - 下载地址：[dual-reply-keyboard-v1.3.2-debug.apk](apk/dual-reply-keyboard-v1.3.2-debug.apk)
    ```bash
-   adb install -r apk/dual-reply-keyboard-v1.3.1-debug.apk
+   adb install -r apk/dual-reply-keyboard-v1.3.2-debug.apk
    ```
 2. 打开手机上的 **「双版回信」** App：
    - **开启输入法**：在「开始」页点击「打开系统输入法设置」→ 开启「双版回信键盘」。
@@ -52,7 +52,7 @@
 # 运行核心逻辑单元测试（意图要点状态机、SSE 流式分段解析、Gemini 思考优化、三语 Prompt、URL 拼接）
 ./gradlew testDebugUnitTest --no-daemon
 
-# 打包 APK（输出至 apk/dual-reply-keyboard-v1.3.1-debug.apk）
+# 打包 APK（输出至 apk/dual-reply-keyboard-v1.3.2-debug.apk）
 ./tools/package.sh debug
 ```
 

@@ -20,6 +20,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -28,13 +29,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.jev.simple.R
+import com.jev.simple.core.DualReplyResult
+import com.jev.simple.core.JevStore
 import com.jev.simple.ui.Ui
 
 /**
  * 轻量透明悬浮窗：
  *   1. 输入模式（默认）：在屏幕中上方停靠的半透明浮层内提供 EditText，自动切换并呼出系统常规拼音/英/匈键盘；
  *      通过 WindowInsetsCompat.Type.ime() + 可视区域双保险适配键盘高度，确保输入卡片绝不被软键盘遮挡；
- *      点「确定并生成」后立刻触发后台 SSE 生成，并弹出系统输入法列表供用户点选切回「双版回信键盘」。
+ *      点「确定并生成」后立刻持久化要点、在后台 SSE 生成，并先保持获焦上下文稳定拉起系统输入法列表，
+ *      供用户点选「双版回信键盘」后自动关窗并返回确认回复与发送。
  *   2. 权限模式（EXTRA_REQUEST_VOICE_PERMISSION）：仅向系统申请 RECORD_AUDIO 权限，用完即退出。
  */
 class HintInputActivity : AppCompatActivity() {
@@ -44,6 +48,8 @@ class HintInputActivity : AppCompatActivity() {
     private var editText: EditText? = null
     private var editorContentView: LinearLayout? = null
     private var returnPromptView: LinearLayout? = null
+    private var submittedHintSummaryView: TextView? = null
+    private var livePreviewView: TextView? = null
     private var isPermissionMode = false
     private var submittedState = false
     private var lastInsets: WindowInsetsCompat? = null
@@ -55,8 +61,24 @@ class HintInputActivity : AppCompatActivity() {
         }
     }
 
+    private val switchCardRunnable = Runnable {
+        if (!isPermissionMode && !isFinishing && !isDestroyed && submittedState) {
+            editorContentView?.visibility = View.GONE
+            returnPromptView?.visibility = View.VISIBLE
+        }
+    }
+
+    private val previewListener: (DualReplyResult) -> Unit = { res ->
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                updateLivePreview(res)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JevStore.init(this)
         HintBridge.attachHintActivity(this)
 
         isPermissionMode = intent.getBooleanExtra(EXTRA_REQUEST_VOICE_PERMISSION, false)
@@ -85,6 +107,7 @@ class HintInputActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        JevStore.init(this)
         HintBridge.attachHintActivity(this)
 
         if (intent.getBooleanExtra(EXTRA_REQUEST_VOICE_PERMISSION, false)) {
@@ -100,6 +123,7 @@ class HintInputActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         isPermissionMode = false
         submittedState = false
+        window.decorView.removeCallbacks(switchCardRunnable)
         val initialHint = intent.getStringExtra(EXTRA_INITIAL_HINT).orEmpty()
         val contextPreview = intent.getStringExtra(EXTRA_CONTEXT_PREVIEW).orEmpty().trim()
         buildUi(initialHint, contextPreview)
@@ -133,6 +157,10 @@ class HintInputActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         editText?.removeCallbacks(refocusRunnable)
+        window?.decorView?.removeCallbacks(switchCardRunnable)
+        if (HintBridge.popupPreviewListener === previewListener) {
+            HintBridge.popupPreviewListener = null
+        }
         detachGlobalLayoutListener()
         HintBridge.onHintActivityDestroyed(this)
         super.onDestroy()
@@ -348,43 +376,77 @@ class HintInputActivity : AppCompatActivity() {
         )
         card.addView(editorCol)
 
-        // ---- 提交后等待切回态 ----
-        val returnCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+        // ---- 提交后等待切回态（实时预览简略版 + 无误触关闭按钮） ----
+        val returnHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             addView(
                 Ui.label(
                     this@HintInputActivity,
-                    "✅ 已提交要点，正在后台流式生成…",
+                    "✅ 要点已保存 · 后台正在生成回复",
                     14f,
                     R.color.risk_low,
                     bold = true,
                 ),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
+            addView(
+                Ui.button(this@HintInputActivity, "✕", false, 12f).apply {
+                    setPadding(
+                        Ui.dp(this@HintInputActivity, 9),
+                        Ui.dp(this@HintInputActivity, 3),
+                        Ui.dp(this@HintInputActivity, 9),
+                        Ui.dp(this@HintInputActivity, 3),
+                    )
+                    setOnClickListener { finish() }
+                },
+            )
+        }
+
+        val summaryView = Ui.label(this, "", 12f, R.color.text_primary, lines = 2)
+        submittedHintSummaryView = summaryView
+
+        val previewView = Ui.label(this, "⏳ 正在流式生成简略版…", 12f, R.color.text_secondary, lines = 4).apply {
+            setPadding(
+                Ui.dp(this@HintInputActivity, 10),
+                Ui.dp(this@HintInputActivity, 8),
+                Ui.dp(this@HintInputActivity, 10),
+                Ui.dp(this@HintInputActivity, 8),
+            )
+            background = Ui.rounded(
+                fill = Ui.color(this@HintInputActivity, R.color.btn_bg),
+                radiusPx = Ui.dp(this@HintInputActivity, 10),
+                stroke = Ui.color(this@HintInputActivity, R.color.card_border),
+                strokePx = Ui.dp(this@HintInputActivity, 1),
+            )
+        }
+        livePreviewView = previewView
+
+        val returnCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(returnHeader)
             addView(Ui.space(this@HintInputActivity, 6))
+            addView(summaryView)
+            addView(Ui.space(this@HintInputActivity, 6))
+            addView(previewView)
+            addView(Ui.space(this@HintInputActivity, 8))
             addView(
                 Ui.label(
                     this@HintInputActivity,
-                    "请在弹出的输入法列表中点选「双版回信键盘」，即可回到聊天界面查看「⚡ 简略版」与「📄 全面版」。",
-                    12f,
+                    "请在输入法列表中点选「双版回信键盘」，即可自动关闭本窗并返回查看完整回复与发送。",
+                    11f,
                     R.color.text_secondary,
                 ),
             )
             addView(Ui.space(this@HintInputActivity, 10))
-            val pickerBtn = Ui.button(this@HintInputActivity, "弹出键盘列表", true, 13f).apply {
-                setOnClickListener { showImePicker() }
-                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 1.2f)
-            }
-            val closeBtn = Ui.button(this@HintInputActivity, "直接关闭", false, 13f).apply {
-                setOnClickListener { finish() }
-                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@HintInputActivity, 36), 0.9f)
-            }
             addView(
-                LinearLayout(this@HintInputActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(pickerBtn)
-                    addView(Ui.space(this@HintInputActivity, 8, horizontal = true))
-                    addView(closeBtn)
+                Ui.button(this@HintInputActivity, "切回「双版回信键盘」（选择回复并发送）", true, 13f).apply {
+                    setOnClickListener { showImePicker() }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this@HintInputActivity, 38),
+                    )
                 },
             )
         }
@@ -455,7 +517,10 @@ class HintInputActivity : AppCompatActivity() {
 
         val leftPad = sysBars?.left ?: 0
         val rightPad = sysBars?.right ?: 0
-        val topPad = maxOf(sysBars?.top ?: 0, rect.top.coerceAtLeast(0).takeIf { (sysBars?.top ?: 0) == 0 && it < Ui.dp(this, 80) } ?: 0)
+        val topPad = maxOf(
+            sysBars?.top ?: 0,
+            rect.top.coerceAtLeast(0).takeIf { (sysBars?.top ?: 0) == 0 && it < Ui.dp(this, 80) } ?: 0,
+        )
         val bottomPad = maxOf(sysBars?.bottom ?: 0, ime?.bottom ?: 0, visibleFrameImeBottom)
 
         if (root.paddingLeft != leftPad ||
@@ -493,13 +558,39 @@ class HintInputActivity : AppCompatActivity() {
         submittedState = true
         editText?.removeCallbacks(refocusRunnable)
         HintBridge.isHintActivityVisible = false
-        HintBridge.submitHintFromPopup(text, this)
+        HintBridge.popupPreviewListener = previewListener
+        HintBridge.submitHintFromPopup(this, text, this)
 
-        editorContentView?.visibility = View.GONE
-        returnPromptView?.visibility = View.VISIBLE
+        submittedHintSummaryView?.text = if (text.isNotEmpty()) {
+            "已输入要点：「$text」"
+        } else {
+            "已清空要点：将按无附加要点重新生成"
+        }
+        HintBridge.latestBgResult?.let { updateLivePreview(it) }
 
-        val target = editText ?: window.decorView
-        target.postDelayed({ showImePicker() }, 80L)
+        // 先在 editText 仍可见且持焦点的上下文下弹出系统输入法选择列表，再延迟切到等待卡
+        window.decorView.post { showImePicker() }
+        window.decorView.removeCallbacks(switchCardRunnable)
+        window.decorView.postDelayed(switchCardRunnable, 120L)
+    }
+
+    private fun updateLivePreview(res: DualReplyResult) {
+        val view = livePreviewView ?: return
+        when {
+            res.fatalError != null -> {
+                view.text = "⚠️ 生成提示：${res.fatalError}"
+                view.setTextColor(Ui.color(this, R.color.risk_max))
+            }
+            res.brief.isNotBlank() -> {
+                val statusTag = if (res.streaming && !res.briefReady) "⚡ 简略版流式生成中：" else "⚡ 简略版已就绪："
+                view.text = "$statusTag${res.brief}"
+                view.setTextColor(Ui.color(this, R.color.text_primary))
+            }
+            else -> {
+                view.text = "⏳ 正在按新要点流式生成简略版…"
+                view.setTextColor(Ui.color(this, R.color.text_secondary))
+            }
+        }
     }
 
     private fun showImePicker() {
