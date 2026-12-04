@@ -1,12 +1,19 @@
 package com.jev.simple.ime
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -19,10 +26,12 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.jev.simple.R
 import com.jev.simple.core.DualReplyResult
 import com.jev.simple.core.GenerationSource
 import com.jev.simple.core.ImeStatus
+import com.jev.simple.core.IntentHintState
 import com.jev.simple.core.JevPipeline
 import com.jev.simple.core.JevStore
 import com.jev.simple.core.RefineAction
@@ -42,12 +51,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 双版回信键盘 v1.2.0：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
+ * 双版回信键盘 v1.3.0：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
  *
- * 极速体验：
+ * 核心体验：
  *   1. 切出键盘检测到新复制消息自动 SSE 流式生成，~1 秒先弹出「⚡ 简略版」，随后补齐「📄 全面版」。
- *   2. 默认生成纯净外语/中文正文，卡片旁提供一键「查中文」与「译对方」按需核对；填入永远只插纯净正文。
- *   3. 结果页内直接支持切换「意图 / 语气 / 语言（同对方·中文·EN·HU）」重生成，无需返回。
+ *   2. 简略版正上方固定「意图要点输入框」：点输入框弹出轻量悬浮窗调常规键盘打字，或点 🎤 直接语音说要点，说完立刻重生成。
+ *   3. 默认生成纯净外语/中文正文，卡片旁提供一键「查中文」与「译对方」按需核对；填入永远只插纯净正文。
+ *   4. 结果页内直接支持切换「意图 / 语气 / 语言（同对方·中文·EN·HU）」重生成，无需返回。
  */
 class JevImeService : InputMethodService() {
 
@@ -75,11 +85,22 @@ class JevImeService : InputMethodService() {
     private var lastUserHintReq: String? = null
     private var lastPolishReq: String = ""
 
+    private val hintState = IntentHintState()
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isVoiceListening: Boolean = false
+    private var voicePartialText: String = ""
+
     private var stageLabel: TextView? = null
     private var flashTarget: TextView? = null
     private var statusDot: View? = null
     private var job: Job? = null
     private var translateJob: Job? = null
+
+    // 意图要点栏原地刷新句柄（待机页与结果页共用）
+    private var hintBoxContainer: LinearLayout? = null
+    private var hintTextView: TextView? = null
+    private var hintClearBtn: TextView? = null
+    private var hintVoiceBtn: TextView? = null
 
     // Result 视图原地刷新句柄（流式更新不重建 View，保证点按顺滑）
     private var resultMetaLabel: TextView? = null
@@ -128,6 +149,9 @@ class JevImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         JevStore.init(this)
+        HintBridge.hintSubmitListener = { submitted ->
+            handleHintSubmittedFromPopup(submitted)
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -170,14 +194,52 @@ class JevImeService : InputMethodService() {
         return root
     }
 
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        if (HintBridge.consumeWaitingReturnToIme()) {
+            HintBridge.finishHintActivity()
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         JevStore.saveImeStatus(ImeStatus(System.currentTimeMillis()))
         if (!restarting) {
             lastInsertedText = null
         }
+
+        // 1) 从悬浮输入框点击「确定并生成」选回本键盘：关闭悬浮窗并直接展示已起跑的结果页
+        if (HintBridge.consumeWaitingReturnToIme()) {
+            HintBridge.finishHintActivity()
+            render()
+            return
+        }
+
+        // 2) 悬浮输入框刚打开并聚焦：自动切去用户的常规拼音/英/匈键盘
+        if (info?.packageName == packageName && HintBridge.consumeSwitchToRegularKeyboard()) {
+            switchToPreviousOrNextKeyboard()
+            return
+        }
+
+        // 3) 悬浮窗仍在前台时不触发剪贴板自动生成
+        if (info?.packageName == packageName && HintBridge.isHintActivityVisible) {
+            return
+        }
+
+        // 4) 刚授予麦克风权限：切回后自动开麦识别
+        if (HintBridge.consumeStartVoiceAfterPermission()) {
+            root.post { startVoiceInput() }
+            return
+        }
+
         updateTopBarDot()
         prewarm()
+
+        val clip = readClipboardText()
+        val hintCleared = hintState.onClipboardObserved(clip)
+        if (hintCleared) {
+            lastUserHintReq = null
+        }
 
         val cfg = JevStore.loadConfig()
         if (cfg.autoGenerateOnNewClipboard &&
@@ -186,7 +248,6 @@ class JevImeService : InputMethodService() {
             mode != Mode.LOADING &&
             currentResult?.streaming != true
         ) {
-            val clip = readClipboardText()
             if (clip.isNotEmpty() &&
                 clip.length <= 3000 &&
                 clip != lastAutoTriggeredClipboard &&
@@ -194,7 +255,7 @@ class JevImeService : InputMethodService() {
             ) {
                 lastAutoTriggeredClipboard = clip
                 val fieldText = readInputFieldText()
-                val hint = if (fieldText.isNotEmpty() && fieldText != lastInsertedText) fieldText else null
+                val hint = hintState.resolveEffectiveHint(fieldText, lastInsertedText)
                 runClipboardGeneration(clip, hint)
                 return
             }
@@ -202,10 +263,23 @@ class JevImeService : InputMethodService() {
 
         if (mode == Mode.IDLE) {
             render()
+        } else if (mode == Mode.RESULT) {
+            currentResult?.let { updateResultViewsInPlace(it) }
+            updateIntentHintBarInPlace()
+            root.post { refit() }
         }
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        stopVoiceListening(cancelRecognizer = true)
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onDestroy() {
+        HintBridge.hintSubmitListener = null
+        stopVoiceListening(cancelRecognizer = true)
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
         job?.cancel()
         translateJob?.cancel()
         scope.cancel()
@@ -338,7 +412,7 @@ class JevImeService : InputMethodService() {
         val total = chrome + fixed + scrollNatural
 
         val minH = Ui.dp(this, 210)
-        val maxH = (dm.heightPixels * 0.56).toInt()
+        val maxH = (dm.heightPixels * 0.60).toInt()
         val target = total.coerceIn(minH, maxH)
 
         scrollView?.let { sv ->
@@ -360,6 +434,10 @@ class JevImeService : InputMethodService() {
     // MARK: - 状态渲染
 
     private fun clearResultHandles() {
+        hintBoxContainer = null
+        hintTextView = null
+        hintClearBtn = null
+        hintVoiceBtn = null
         resultMetaLabel = null
         incomingZhLabel = null
         translateIncomingBtn = null
@@ -597,12 +675,135 @@ class JevImeService : InputMethodService() {
             )
         }
 
+    // MARK: - 意图要点输入框（固定显示在待机页生成按钮与结果页「⚡ 简略版」正上方）
+
+    private fun buildIntentHintBar(): LinearLayout {
+        val textView = Ui.label(this, "", 12f, R.color.text_secondary, lines = 1).apply {
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        hintTextView = textView
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                Ui.dp(this@JevImeService, 10),
+                Ui.dp(this@JevImeService, 6),
+                Ui.dp(this@JevImeService, 10),
+                Ui.dp(this@JevImeService, 6),
+            )
+            isClickable = true
+            isFocusable = true
+            addView(textView)
+            setOnClickListener {
+                if (isVoiceListening) {
+                    stopVoiceListening(cancelRecognizer = true)
+                }
+                launchHintInputPopup()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 1f)
+        }
+        hintBoxContainer = box
+
+        val clearBtn = Ui.button(this, "✕", false, 12f).apply {
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                hintState.clear()
+                lastUserHintReq = null
+                updateIntentHintBarInPlace()
+                flash("已清空要点 · 点「换一版」可按无要点重生成", R.color.text_secondary)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@JevImeService, 30),
+                Ui.dp(this@JevImeService, 34),
+            )
+        }
+        hintClearBtn = clearBtn
+
+        val voiceBtn = Ui.button(this, "🎤", false, 14f).apply {
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { toggleVoiceInput() }
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@JevImeService, 38),
+                Ui.dp(this@JevImeService, 34),
+            )
+        }
+        hintVoiceBtn = voiceBtn
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(box)
+            addView(Ui.space(this@JevImeService, 5, horizontal = true))
+            addView(clearBtn)
+            addView(Ui.space(this@JevImeService, 5, horizontal = true))
+            addView(voiceBtn)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(this@JevImeService, 36),
+            )
+        }
+        updateIntentHintBarInPlace()
+        return bar
+    }
+
+    private fun updateIntentHintBarInPlace() {
+        val box = hintBoxContainer
+        val textView = hintTextView
+        val clearBtn = hintClearBtn
+        val voiceBtn = hintVoiceBtn
+
+        val hasHint = hintState.hint.isNotEmpty()
+        val highlighted = hasHint || isVoiceListening
+
+        box?.background = Ui.rounded(
+            fill = Ui.color(this, R.color.card),
+            radiusPx = Ui.dp(this, 10),
+            stroke = Ui.color(this, if (highlighted) R.color.brand else R.color.card_border),
+            strokePx = Ui.dp(this, 1),
+        )
+
+        textView?.apply {
+            when {
+                isVoiceListening -> {
+                    text = if (voicePartialText.isNotEmpty()) {
+                        "🎙 正在听… $voicePartialText"
+                    } else {
+                        "🎙 正在听… 请直接说回复要点"
+                    }
+                    setTextColor(Ui.color(this@JevImeService, R.color.brand))
+                }
+                hasHint -> {
+                    text = "要点：${hintState.hint}"
+                    setTextColor(Ui.color(this@JevImeService, R.color.text_primary))
+                }
+                else -> {
+                    text = "✏️ 意图要点（点此打字或点右侧语音…）"
+                    setTextColor(Ui.color(this@JevImeService, R.color.text_secondary))
+                }
+            }
+        }
+
+        clearBtn?.visibility = if (hasHint && !isVoiceListening) View.VISIBLE else View.GONE
+        voiceBtn?.let { vb ->
+            vb.text = if (isVoiceListening) "⏹" else "🎤"
+            Ui.styleButton(this, vb, primary = isVoiceListening)
+        }
+    }
+
     // MARK: - 待机视图
 
     private fun buildIdle(): List<View> {
         val cfg = JevStore.loadConfig()
         val out = ArrayList<View>()
         val clip = readClipboardText()
+        if (hintState.onClipboardObserved(clip)) {
+            lastUserHintReq = null
+        }
         val fieldText = readInputFieldText()
 
         val previewCard = Ui.card(this).apply {
@@ -629,7 +830,7 @@ class JevImeService : InputMethodService() {
         previewTop.addView(refreshBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         previewCard.addView(previewTop)
 
-        if (fieldText.isNotEmpty() && fieldText != lastInsertedText) {
+        if (hintState.hint.isEmpty() && fieldText.isNotEmpty() && fieldText != lastInsertedText) {
             val draftSnippet = fieldText.replace('\n', ' ').take(28)
             val suffix = if (fieldText.length > 28) "…" else ""
             previewCard.addView(Ui.space(this, 4))
@@ -647,6 +848,7 @@ class JevImeService : InputMethodService() {
 
         out += buildIntentChipStrip {}
         out += buildStyleLangChipStrip {}
+        out += buildIntentHintBar()
 
         out += Ui.button(this, "生成 2 版回复（简略 + 全面）", primary = true, sizeSp = 15f).apply {
             setOnClickListener { generateFromClipboard() }
@@ -683,6 +885,14 @@ class JevImeService : InputMethodService() {
                 setOnClickListener { openSettings() }
             }
         }
+        val idleHintTip = Ui.label(
+            this,
+            "点要点框可弹出常规键盘写补充要求，或直接按 🎤 语音说要点",
+            10f,
+            R.color.text_secondary,
+        )
+        flashTarget = idleHintTip
+        out += idleHintTip
         return out
     }
 
@@ -723,7 +933,7 @@ class JevImeService : InputMethodService() {
         return listOf(card)
     }
 
-    // MARK: - 双版结果视图（支持流式原地刷新 + 结果页快捷重生成 + 按需查中文）
+    // MARK: - 双版结果视图（支持流式原地刷新 + 固定意图要点栏 + 快捷重生成 + 按需查中文）
 
     private fun buildResult(): List<View> {
         val res = currentResult ?: return listOf(Ui.label(this, "暂无生成结果", 13f, R.color.text_secondary))
@@ -784,6 +994,9 @@ class JevImeService : InputMethodService() {
         }
         incomingZhLabel = inZh
         out += inZh
+
+        // 固定在「⚡ 简略版」卡片正上方，滑看下方「📄 全面版」时依然随时可见可改
+        out += buildIntentHintBar()
 
         val briefCard = buildDraftCard(isBrief = true)
         val compCard = buildDraftCard(isBrief = false)
@@ -1199,6 +1412,205 @@ class JevImeService : InputMethodService() {
         return (before + after).trim()
     }
 
+    private fun currentContextClipboard(): String =
+        lastClipboardReq.ifEmpty { readClipboardText() }
+
+    private fun launchHintInputPopup() {
+        val ctxText = when {
+            lastAction == LastAction.POLISH && lastPolishReq.isNotEmpty() -> lastPolishReq
+            lastClipboardReq.isNotEmpty() -> lastClipboardReq
+            else -> readClipboardText()
+        }
+        runCatching {
+            startActivity(
+                Intent(this, HintInputActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(HintInputActivity.EXTRA_INITIAL_HINT, hintState.hint)
+                    .putExtra(HintInputActivity.EXTRA_CONTEXT_PREVIEW, ctxText),
+            )
+        }
+    }
+
+    private fun handleHintSubmittedFromPopup(submittedText: String) {
+        hintState.setHint(submittedText, currentContextClipboard())
+        lastUserHintReq = hintState.hint.ifEmpty { null }
+        updateIntentHintBarInPlace()
+        triggerRegenerateForHint()
+    }
+
+    private fun triggerRegenerateForHint() {
+        val currentHint = hintState.hint.ifEmpty { null }
+        when {
+            lastAction == LastAction.POLISH && lastPolishReq.isNotEmpty() -> {
+                runPolishGeneration(lastPolishReq, currentHint)
+            }
+            lastClipboardReq.isNotEmpty() -> {
+                runClipboardGeneration(lastClipboardReq, currentHint)
+            }
+            else -> {
+                val clip = readClipboardText()
+                if (clip.isNotEmpty()) {
+                    lastAutoTriggeredClipboard = clip
+                    runClipboardGeneration(clip, currentHint)
+                } else {
+                    if (mode != Mode.IDLE) {
+                        setMode(Mode.IDLE)
+                    } else {
+                        updateIntentHintBarInPlace()
+                    }
+                    flash("要点已填入 · 复制对方消息后即可生成", R.color.brief_badge)
+                }
+            }
+        }
+    }
+
+    private fun toggleVoiceInput() {
+        if (isVoiceListening) {
+            stopVoiceListening(cancelRecognizer = false)
+        } else {
+            startVoiceInput()
+        }
+    }
+
+    private fun startVoiceInput() {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            runCatching {
+                startActivity(
+                    Intent(this, HintInputActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(HintInputActivity.EXTRA_REQUEST_VOICE_PERMISSION, true),
+                )
+            }
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            flash("当前设备未安装语音识别服务，请点输入框打字", R.color.warn)
+            return
+        }
+
+        stopVoiceListening(cancelRecognizer = true)
+        voicePartialText = ""
+        isVoiceListening = true
+        updateIntentHintBarInPlace()
+
+        val recognizer = runCatching {
+            SpeechRecognizer.createSpeechRecognizer(this)
+        }.getOrElse {
+            isVoiceListening = false
+            updateIntentHintBarInPlace()
+            flash("无法启动语音识别，请点输入框打字", R.color.warn)
+            return
+        }
+        speechRecognizer = recognizer
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (isVoiceListening) {
+                    updateIntentHintBarInPlace()
+                }
+            }
+
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+            override fun onEndOfSpeech() {
+                if (isVoiceListening) {
+                    voicePartialText = voicePartialText.ifEmpty { "识别中…" }
+                    updateIntentHintBarInPlace()
+                }
+            }
+
+            override fun onError(error: Int) {
+                isVoiceListening = false
+                voicePartialText = ""
+                updateIntentHintBarInPlace()
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "麦克风采集失败，请重试或点框打字"
+                    SpeechRecognizer.ERROR_NO_MATCH -> "未识别到清晰语音，请再试一次"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "说话超时，未检测到语音"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "语音识别网络超时，请重试"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "缺少麦克风权限，请授权后重试"
+                    else -> "语音识别暂不可用（$error），可点输入框打字"
+                }
+                flash(msg, R.color.warn)
+            }
+
+            override fun onResults(results: Bundle?) {
+                isVoiceListening = false
+                voicePartialText = ""
+                val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val recognized = list?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                if (recognized.isEmpty()) {
+                    updateIntentHintBarInPlace()
+                    flash("未识别到有效内容，请重试", R.color.warn)
+                    return
+                }
+                hintState.setHint(recognized, currentContextClipboard())
+                lastUserHintReq = hintState.hint.ifEmpty { null }
+                updateIntentHintBarInPlace()
+                triggerRegenerateForHint()
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (!isVoiceListening) return
+                val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val text = list?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    voicePartialText = text
+                    updateIntentHintBarInPlace()
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+
+        val localeTag = JevStore.loadConfig().voiceLanguage.localeTag
+        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            if (!localeTag.isNullOrBlank()) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            }
+        }
+        runCatching {
+            recognizer.startListening(recIntent)
+        }.onFailure {
+            isVoiceListening = false
+            voicePartialText = ""
+            updateIntentHintBarInPlace()
+            flash("启动语音识别失败，请点输入框打字", R.color.warn)
+        }
+    }
+
+    private fun stopVoiceListening(cancelRecognizer: Boolean) {
+        val wasListening = isVoiceListening
+        isVoiceListening = false
+        voicePartialText = ""
+        val rec = speechRecognizer
+        if (rec != null) {
+            runCatching {
+                if (cancelRecognizer) rec.cancel() else rec.stopListening()
+            }
+            if (cancelRecognizer) {
+                runCatching { rec.destroy() }
+                speechRecognizer = null
+            }
+        }
+        if (wasListening) {
+            updateIntentHintBarInPlace()
+        }
+    }
+
     private fun generateFromClipboard() {
         val clip = readClipboardText()
         if (clip.isEmpty()) {
@@ -1208,9 +1620,13 @@ class JevImeService : InputMethodService() {
             setMode(Mode.ERROR)
             return
         }
+        if (hintState.onClipboardObserved(clip)) {
+            lastUserHintReq = null
+            updateIntentHintBarInPlace()
+        }
         lastAutoTriggeredClipboard = clip
         val fieldText = readInputFieldText()
-        val hint = if (fieldText.isNotEmpty() && fieldText != lastInsertedText) fieldText else null
+        val hint = hintState.resolveEffectiveHint(fieldText, lastInsertedText)
         runClipboardGeneration(clip, hint)
     }
 
@@ -1219,6 +1635,7 @@ class JevImeService : InputMethodService() {
         val reqId = requestSeq
         lastAction = LastAction.CLIPBOARD
         lastClipboardReq = clip
+        lastAutoTriggeredClipboard = clip
         lastUserHintReq = hint
 
         val cfg = JevStore.loadConfig()
@@ -1290,14 +1707,15 @@ class JevImeService : InputMethodService() {
             setMode(Mode.ERROR)
             return
         }
-        runPolishGeneration(draft)
+        runPolishGeneration(draft, hintState.hint.ifEmpty { null })
     }
 
-    private fun runPolishGeneration(draft: String) {
+    private fun runPolishGeneration(draft: String, hint: String? = hintState.hint.ifEmpty { null }) {
         requestSeq += 1
         val reqId = requestSeq
         lastAction = LastAction.POLISH
         lastPolishReq = draft
+        lastUserHintReq = hint
 
         val cfg = JevStore.loadConfig()
         val pipeline = JevPipeline(cfg)
@@ -1311,6 +1729,7 @@ class JevImeService : InputMethodService() {
             currentResult = DualReplyResult(
                 source = GenerationSource.USER_DRAFT,
                 sourceText = draft,
+                userHint = hint,
                 streaming = true,
                 briefReady = false,
             )
@@ -1325,6 +1744,7 @@ class JevImeService : InputMethodService() {
                 userDraft = draft,
                 style = style,
                 language = lang,
+                userHint = hint,
                 onUpdate = { partial ->
                     withContext(Dispatchers.Main) {
                         if (reqId != requestSeq) return@withContext
@@ -1358,11 +1778,12 @@ class JevImeService : InputMethodService() {
         currentResult = merged
         if (mode == Mode.RESULT) {
             updateResultViewsInPlace(merged)
-            val shouldRefit = (prev?.brief.isNullOrEmpty() && merged.brief.isNotEmpty()) ||
-                (prev?.briefReady != merged.briefReady) ||
-                (prev?.comprehensive.isNullOrEmpty() && merged.comprehensive.isNotEmpty()) ||
-                (merged.comprehensive.length - (prev?.comprehensive?.length ?: 0) >= 60) ||
-                (merged.brief.length - (prev?.brief?.length ?: 0) >= 40)
+            val shouldRefit = (prev == null) ||
+                (prev.brief.isEmpty() && merged.brief.isNotEmpty()) ||
+                (prev.briefReady != merged.briefReady) ||
+                (prev.comprehensive.isEmpty() && merged.comprehensive.isNotEmpty()) ||
+                (merged.comprehensive.length - prev.comprehensive.length >= 60) ||
+                (merged.brief.length - prev.brief.length >= 40)
             if (shouldRefit) {
                 root.post { refit() }
             }
@@ -1496,14 +1917,18 @@ class JevImeService : InputMethodService() {
         when (lastAction) {
             LastAction.CLIPBOARD -> {
                 if (lastClipboardReq.isNotEmpty()) {
-                    runClipboardGeneration(lastClipboardReq, lastUserHintReq)
+                    val effectiveHint = hintState.resolveEffectiveHint(
+                        chatFieldDraft = if (hintState.hint.isEmpty()) lastUserHintReq else null,
+                        lastInsertedText = lastInsertedText,
+                    )
+                    runClipboardGeneration(lastClipboardReq, effectiveHint)
                 } else {
                     generateFromClipboard()
                 }
             }
             LastAction.POLISH -> {
                 if (lastPolishReq.isNotEmpty()) {
-                    runPolishGeneration(lastPolishReq)
+                    runPolishGeneration(lastPolishReq, hintState.hint.ifEmpty { null })
                 } else {
                     polishInputDraft()
                 }

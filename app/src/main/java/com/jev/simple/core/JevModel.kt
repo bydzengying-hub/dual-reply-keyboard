@@ -218,6 +218,42 @@ enum class ReplyLanguage(
     }
 }
 
+enum class VoiceLanguage(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val localeTag: String?,
+) {
+    ZH(
+        id = "zh-CN",
+        label = "中文（支持中英混说）",
+        shortLabel = "中文",
+        localeTag = "zh-CN",
+    ),
+    EN(
+        id = "en-US",
+        label = "English",
+        shortLabel = "EN",
+        localeTag = "en-US",
+    ),
+    HU(
+        id = "hu-HU",
+        label = "匈牙利语（Magyar）",
+        shortLabel = "HU",
+        localeTag = "hu-HU",
+    ),
+    SYSTEM(
+        id = "system",
+        label = "跟随系统语言",
+        shortLabel = "系统",
+        localeTag = null,
+    );
+
+    companion object {
+        fun fromId(id: String?): VoiceLanguage = entries.firstOrNull { it.id == id } ?: ZH
+    }
+}
+
 enum class RefineAction(
     val id: String,
     val label: String,
@@ -287,6 +323,7 @@ data class JevConfig(
     val showChinesePreview: Boolean = false,
     val autoGenerateOnNewClipboard: Boolean = true,
     val fastMode: Boolean = true,
+    val voiceLanguage: VoiceLanguage = VoiceLanguage.ZH,
 ) {
     val generation: GenCredentials
         get() = GenCredentials(
@@ -312,6 +349,7 @@ data class JevConfig(
         put("showChinesePreview", showChinesePreview)
         put("autoGenerateOnNewClipboard", autoGenerateOnNewClipboard)
         put("fastMode", fastMode)
+        put("voiceLanguage", voiceLanguage.id)
     }
 
     companion object {
@@ -335,6 +373,7 @@ data class JevConfig(
                 showChinesePreview = if (isV12OrNewer) o.optBoolean("showChinesePreview", false) else false,
                 autoGenerateOnNewClipboard = o.optBoolean("autoGenerateOnNewClipboard", true),
                 fastMode = o.optBoolean("fastMode", true),
+                voiceLanguage = VoiceLanguage.fromId(o.optString("voiceLanguage", VoiceLanguage.ZH.id)),
             )
         }
     }

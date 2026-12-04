@@ -358,4 +358,90 @@ class DualReplyCoreTest {
         val roundTrip = JevConfig.fromJson(cfgPreviewOn.toJson())
         assertTrue(roundTrip.showChinesePreview)
     }
+
+    @Test
+    fun intentHintState_lifecycleAndAutoClear() {
+        val state = IntentHintState()
+        assertEquals("", state.hint)
+
+        // 1) 绑定消息 A 后，重复观察相同消息 A 应保留要点
+        state.setHint("  周四没空，改周五下午3点  ", "Hey, free on Thursday?")
+        assertEquals("周四没空，改周五下午3点", state.hint)
+        assertFalse(state.onClipboardObserved("Hey, free on Thursday?"))
+        assertEquals("周四没空，改周五下午3点", state.hint)
+
+        // 2) 观察到新消息 B 时自动清空旧要点
+        assertTrue(state.onClipboardObserved("Are we still on for lunch?"))
+        assertEquals("", state.hint)
+        assertEquals(null, state.boundClipboard)
+
+        // 3) 复制前预先输入要点（boundClipboard 为空串），首次观察到消息时不误清
+        state.setHint("先婉拒，周末再约", "")
+        assertFalse(state.onClipboardObserved("Can we meet tonight?"))
+        assertEquals("先婉拒，周末再约", state.hint)
+
+        // 4) resolveEffectiveHint：显式要点优先；清空后忽略 lastInsertedText，保留手写草稿
+        assertEquals(
+            "先婉拒，周末再约",
+            state.resolveEffectiveHint(chatFieldDraft = "Sure!", lastInsertedText = null),
+        )
+        state.clear()
+        assertEquals(
+            null,
+            state.resolveEffectiveHint(chatFieldDraft = "Sure!", lastInsertedText = "Sure!"),
+        )
+        assertEquals(
+            "明天下午可以",
+            state.resolveEffectiveHint(chatFieldDraft = "  明天下午可以 ", lastInsertedText = "Sure!"),
+        )
+    }
+
+    @Test
+    fun voiceLanguage_andPolishPromptHints() {
+        assertEquals(VoiceLanguage.ZH, VoiceLanguage.fromId(null))
+        assertEquals(VoiceLanguage.ZH, VoiceLanguage.fromId("unknown-id"))
+        assertEquals(VoiceLanguage.EN, VoiceLanguage.fromId("en-US"))
+        assertEquals(VoiceLanguage.HU, VoiceLanguage.fromId("hu-HU"))
+        assertEquals(VoiceLanguage.SYSTEM, VoiceLanguage.fromId("system"))
+        assertEquals(null, VoiceLanguage.SYSTEM.localeTag)
+
+        // 从无 voiceLanguage 的旧配置读取时，默认回落至 ZH
+        val legacyJson = JSONObject().put("fastMode", true).put("genKey", "AIzaLegacy")
+        val legacyCfg = JevConfig.fromJson(legacyJson)
+        assertEquals(VoiceLanguage.ZH, legacyCfg.voiceLanguage)
+
+        // 新配置持久化往返保留 voiceLanguage
+        val huCfg = JevConfig(voiceLanguage = VoiceLanguage.HU)
+        val restoredHu = JevConfig.fromJson(huCfg.toJson())
+        assertEquals(VoiceLanguage.HU, restoredHu.voiceLanguage)
+
+        // 润色 prompt 带与不带额外意图要点
+        val streamWithHint = buildStreamPolishPrompt(
+            userDraft = "I am busy tomorrow",
+            style = ReplyStyle.WARM,
+            language = ReplyLanguage.EN,
+            cfg = huCfg,
+            userDraftHint = "改成周五上午10点",
+        )
+        assertTrue(streamWithHint.contains("I am busy tomorrow"))
+        assertTrue(streamWithHint.contains("改成周五上午10点"))
+
+        val streamNoHint = buildStreamPolishPrompt(
+            userDraft = "I am busy tomorrow",
+            style = ReplyStyle.WARM,
+            language = ReplyLanguage.EN,
+            cfg = huCfg,
+        )
+        assertFalse(streamNoHint.contains("额外修改要求"))
+
+        val jsonWithHint = buildPolishDraftPrompt(
+            userDraft = "Holnap nem érek rá",
+            style = ReplyStyle.FORMAL,
+            language = ReplyLanguage.HU,
+            cfg = huCfg,
+            userDraftHint = "改约下周一",
+        )
+        assertTrue(jsonWithHint.contains("Holnap nem érek rá"))
+        assertTrue(jsonWithHint.contains("改约下周一"))
+    }
 }

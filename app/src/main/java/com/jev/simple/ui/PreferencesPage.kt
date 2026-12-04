@@ -15,8 +15,9 @@ import com.jev.simple.core.JevConfig
 import com.jev.simple.core.JevStore
 import com.jev.simple.core.ReplyLanguage
 import com.jev.simple.core.ReplyStyle
+import com.jev.simple.core.VoiceLanguage
 
-/** 偏好页：自动生成开关、流式与对照模式、默认语气/语言（中/英/匈）、文稿要求、个人背景。 */
+/** 偏好页：自动生成开关、流式与对照模式、默认语气/语言（中/英/匈）、语音识别语言、文稿要求、个人背景。 */
 object PreferencesPage {
 
     fun build(activity: MainActivity): View {
@@ -130,6 +131,42 @@ object PreferencesPage {
         langCard.addView(Ui.space(ctx, 8))
         langCard.addView(langRow2)
         out += langCard
+
+        // 语音说要点识别语言 (2x2: 中文 / EN / HU / 跟随系统)
+        val voiceCard = Ui.card(ctx)
+        voiceCard.addView(Ui.label(ctx, "语音说要点识别语言（🎤）", 14f, R.color.text_primary, bold = true))
+        voiceCard.addView(Ui.space(ctx, 4))
+        voiceCard.addView(
+            Ui.label(
+                ctx,
+                "面板里按 🎤 直说你的意图要点时，优先按所选语言识别（默认中文，支持中英混说）。",
+                11f,
+                R.color.text_secondary,
+            ),
+        )
+        voiceCard.addView(Ui.space(ctx, 8))
+        val voiceButtons = ArrayList<Pair<VoiceLanguage, TextView>>()
+        val voiceRow1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val voiceRow2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        VoiceLanguage.entries.forEachIndexed { idx, vl ->
+            val btn = Ui.button(ctx, vl.label, primary = cfg.voiceLanguage == vl, sizeSp = 12f).apply {
+                setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 6), Ui.dp(ctx, 6), Ui.dp(ctx, 6))
+                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(ctx, 38), 1f)
+                setOnClickListener {
+                    cfg = JevStore.loadConfig().copy(voiceLanguage = vl)
+                    JevStore.saveConfig(cfg)
+                    voiceButtons.forEach { (item, view) -> Ui.styleButton(ctx, view, item == vl) }
+                }
+            }
+            voiceButtons += vl to btn
+            val targetRow = if (idx < 2) voiceRow1 else voiceRow2
+            if (targetRow.childCount > 0) targetRow.addView(Ui.space(ctx, 8, horizontal = true))
+            targetRow.addView(btn)
+        }
+        voiceCard.addView(voiceRow1)
+        voiceCard.addView(Ui.space(ctx, 8))
+        voiceCard.addView(voiceRow2)
+        out += voiceCard
 
         // 每次自动附带中文对照（默认关闭以启用极速 SSE 流式）
         val previewCard = Ui.card(ctx)

@@ -153,16 +153,19 @@ class JevPipeline(private val cfg: JevConfig) {
         userDraft: String,
         style: ReplyStyle,
         language: ReplyLanguage,
+        userHint: String? = null,
         onUpdate: (suspend (DualReplyResult) -> Unit)? = null,
     ): DualReplyResult {
         val start = System.currentTimeMillis()
         fun elapsed() = (System.currentTimeMillis() - start) / 1000.0
 
         val text = userDraft.trim()
+        val hint = userHint?.trim()?.takeIf { it.isNotEmpty() }
         if (text.isEmpty()) {
             return DualReplyResult(
                 source = GenerationSource.USER_DRAFT,
                 sourceText = "",
+                userHint = hint,
                 fatalError = "当前输入框里没有文字：请先用打字键盘输入你的想法或草稿，再点「润色我写的内容」。",
             )
         }
@@ -170,6 +173,7 @@ class JevPipeline(private val cfg: JevConfig) {
             return DualReplyResult(
                 source = GenerationSource.USER_DRAFT,
                 sourceText = text,
+                userHint = hint,
                 fatalError = "请先打开「双版回信」App →「模型」页填写 API Key。",
             )
         }
@@ -182,6 +186,7 @@ class JevPipeline(private val cfg: JevConfig) {
                     userDraft = text,
                     style = style,
                     language = language,
+                    userHint = hint,
                 ) { accumulated ->
                     if (onUpdate == null) return@streamPolishDraft
                     val snap = StreamDraftParser.parse(accumulated, finished = false)
@@ -194,6 +199,7 @@ class JevPipeline(private val cfg: JevConfig) {
                             DualReplyResult(
                                 source = GenerationSource.USER_DRAFT,
                                 sourceText = text,
+                                userHint = hint,
                                 brief = snap.brief,
                                 comprehensive = snap.comprehensive,
                                 elapsedSec = elapsed(),
@@ -210,6 +216,7 @@ class JevPipeline(private val cfg: JevConfig) {
                 DualReplyResult(
                     source = GenerationSource.USER_DRAFT,
                     sourceText = text,
+                    userHint = hint,
                     brief = finalSnap.brief,
                     comprehensive = finalSnap.comprehensive,
                     elapsedSec = elapsed(),
@@ -221,10 +228,12 @@ class JevPipeline(private val cfg: JevConfig) {
                     userDraft = text,
                     style = style,
                     language = language,
+                    userHint = hint,
                 )
                 DualReplyResult(
                     source = GenerationSource.USER_DRAFT,
                     sourceText = text,
+                    userHint = hint,
                     brief = dual.brief,
                     comprehensive = dual.comprehensive,
                     briefZh = dual.briefZh,
@@ -240,6 +249,7 @@ class JevPipeline(private val cfg: JevConfig) {
             DualReplyResult(
                 source = GenerationSource.USER_DRAFT,
                 sourceText = text,
+                userHint = hint,
                 elapsedSec = elapsed(),
                 fatalError = e.message ?: "润色失败，请检查网络与模型配置。",
             )

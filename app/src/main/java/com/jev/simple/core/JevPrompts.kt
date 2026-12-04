@@ -62,16 +62,20 @@ fun buildStreamPolishPrompt(
     style: ReplyStyle,
     language: ReplyLanguage,
     cfg: JevConfig,
+    userDraftHint: String? = null,
 ): String {
     val profileBlock = cfg.userProfile.trim().let {
         if (it.isNotEmpty()) "我的背景：$it\n" else ""
     }
+    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        "额外修改要求：「$it」\n"
+    } ?: ""
     val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
     val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
 
     return """手机聊天草稿润色助手（支持中/英/匈三语）。保留原意改写下面这段草稿：
 「${userDraft.trim()}」
-${profileBlock}语言：${language.promptRule}
+${hintBlock}${profileBlock}语言：${language.promptRule}
 语气：${style.label}（${style.promptRule}）
 
 严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：
@@ -140,10 +144,14 @@ fun buildPolishDraftPrompt(
     style: ReplyStyle,
     language: ReplyLanguage,
     cfg: JevConfig,
+    userDraftHint: String? = null,
 ): String {
     val profileBlock = cfg.userProfile.trim().let {
         if (it.isNotEmpty()) "\n我的身份/个人背景与习惯：\n$it\n" else ""
     }
+    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        "\n额外修改要求（务必满足）：\n「$it」\n"
+    } ?: ""
     val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
     val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
 
@@ -160,7 +168,7 @@ fun buildPolishDraftPrompt(
     return """你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复润色与改写助手，适用于 WhatsApp、Viber、微信、短信（Messages）等聊天场景。
 下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】和【全面版】两版更好发出去的文稿：
 「${userDraft.trim()}」
-$profileBlock
+$hintBlock$profileBlock
 请遵守以下要求：
 - 语言要求：${language.promptRule}
 - 语气风格：${style.label} —— ${style.promptRule}

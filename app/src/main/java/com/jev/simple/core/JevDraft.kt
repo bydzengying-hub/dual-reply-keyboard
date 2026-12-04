@@ -36,6 +36,7 @@ class JevDraft(private val cfg: JevConfig) {
         userDraft: String,
         style: ReplyStyle,
         language: ReplyLanguage,
+        userHint: String? = null,
         onDelta: suspend (String) -> Unit,
     ): String {
         val prompt = buildStreamPolishPrompt(
@@ -43,6 +44,7 @@ class JevDraft(private val cfg: JevConfig) {
             style = style,
             language = language,
             cfg = cfg,
+            userDraftHint = userHint,
         )
         return callStream(prompt, maxTokens = STREAM_MAX_TOKENS, onDelta = onDelta)
     }
@@ -70,12 +72,14 @@ class JevDraft(private val cfg: JevConfig) {
         userDraft: String,
         style: ReplyStyle,
         language: ReplyLanguage,
+        userHint: String? = null,
     ): DualDraft {
         val prompt = buildPolishDraftPrompt(
             userDraft = userDraft,
             style = style,
             language = language,
             cfg = cfg,
+            userDraftHint = userHint,
         )
         val raw = call(prompt, maxTokens = MAX_TOKENS)
         return DualReplyParser.parseDualDraft(raw)

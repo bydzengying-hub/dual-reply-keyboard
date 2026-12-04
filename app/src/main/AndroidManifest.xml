@@ -3,6 +3,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -23,6 +30,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 轻量悬浮意图要点输入框 + 麦克风权限请求；透明主题不设 screenOrientation（兼容 Android 8.0）。 -->
+        <activity
+            android:name=".ime.HintInputActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.dualreply.keyboard.hint_overlay"
+            android:theme="@style/Theme.Jev.DialogOverlay"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
 
         <!-- 回复面板输入法。exported + BIND_INPUT_METHOD 是系统能把它列进
              「虚拟键盘」列表的前提；没有别的权限可申请，也不需要无障碍。 -->
