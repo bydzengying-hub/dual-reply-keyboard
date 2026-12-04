@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">双版回信</string>
+    <string name="ime_name">双版回信键盘</string>
+    <string name="ime_subtype">中/英/匈通用</string>
+</resources>
