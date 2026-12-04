@@ -3,6 +3,7 @@ package com.jev.simple.ui
 import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -22,7 +23,7 @@ import com.jev.simple.core.JevStore
 import com.jev.simple.core.PROVIDER_PRESETS
 import kotlinx.coroutines.launch
 
-/** 模型页：通用 OpenAI / Anthropic 兼容接口配置（BYOK，改完即时保存生效）。 */
+/** 模型页：通用 OpenAI / Anthropic 兼容接口配置 + 极速思考优化开关。 */
 object ProvidersPage {
 
     fun build(activity: MainActivity): View {
@@ -34,7 +35,7 @@ object ProvidersPage {
         out += Ui.label(ctx, "模型接口配置", 20f, R.color.text_primary, bold = true)
         out += Ui.label(
             ctx,
-            "使用你自己的 API Key，直连所选模型服务商。支持 OpenAI 兼容（OpenAI / DeepSeek / Gemini / OpenRouter / 智谱 / 通义 / Ollama 等）与 Anthropic Claude。",
+            "使用你自己的 API Key 直连模型服务商。若使用 Google Gemini，强烈推荐模型填写 gemini-3.5-flash-lite（速度最快）。",
             12f,
             R.color.text_secondary,
         )
@@ -169,12 +170,49 @@ object ProvidersPage {
         formCard.addView(extraEdit)
         out += formCard
 
+        // 极速模式开关
+        val fastCard = Ui.card(ctx)
+        val fastToggle = Ui.button(
+            ctx,
+            if (cfg.fastMode) "已开启" else "已关闭",
+            primary = cfg.fastMode,
+            sizeSp = 13f,
+        )
+        fastToggle.setOnClickListener {
+            val next = !JevStore.loadConfig().fastMode
+            save { it.copy(fastMode = next) }
+            fastToggle.text = if (next) "已开启" else "已关闭"
+            Ui.styleButton(ctx, fastToggle, next)
+        }
+        fastCard.addView(
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    Ui.label(ctx, "极速模式（自动降低 Gemini 思考耗时）", 13f, R.color.text_primary, bold = true),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(Ui.space(ctx, 8, horizontal = true))
+                addView(fastToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 36)))
+            },
+        )
+        fastCard.addView(Ui.space(ctx, 4))
+        fastCard.addView(
+            Ui.label(
+                ctx,
+                "开启后会自动为 gemini-3.5-flash / 3.6 / 3.8 注入 reasoning_effort: \"low\" 压低延迟；若模型填 gemini-3.5-flash-lite 则保留其原生最快的 minimal 思考档。",
+                11f,
+                R.color.text_secondary,
+            ),
+        )
+        out += fastCard
+
         out += testButton(activity, statusLine)
         out += statusLine
 
         out += Ui.label(
             ctx,
-            "提示：地址末尾带不带 /v1 或 /chat/completions 均可自动识别；建议使用响应快的非思考模型（如 gpt-4o-mini、deepseek-chat、gemini-2.5-flash、glm-4-flash），避免思考过程占满输出额度。",
+            "推荐提速模型：Google gemini-3.5-flash-lite（原生极速）、Groq llama-3.3-70b-versatile（亚秒级）、gpt-4o-mini、deepseek-chat。",
             11f,
             R.color.text_secondary,
         )
@@ -216,7 +254,7 @@ object ProvidersPage {
                     if (!draft.isConfigured) {
                         throw JevErrors.missingKey("请先填写 API Key、接口地址和模型名称")
                     }
-                    val text = draft.call("Reply OK").trim()
+                    val text = draft.call("Reply OK", maxTokens = 64).trim()
                     val sec = (System.currentTimeMillis() - start) / 1000.0
                     "✅ 连接成功（%.1fs）：${text.take(40)}".format(sec)
                 } catch (e: JevError) {

@@ -16,7 +16,7 @@ import com.jev.simple.core.JevStore
 import com.jev.simple.core.ReplyLanguage
 import com.jev.simple.core.ReplyStyle
 
-/** 偏好页：默认语气、默认语言（中/英/匈）、中文对照预览开关、文稿要求、个人背景、自动切回开关。 */
+/** 偏好页：自动生成开关、流式与对照模式、默认语气/语言（中/英/匈）、文稿要求、个人背景。 */
 object PreferencesPage {
 
     fun build(activity: MainActivity): View {
@@ -27,10 +27,56 @@ object PreferencesPage {
         out += Ui.label(ctx, "生成偏好", 20f, R.color.text_primary, bold = true)
         out += Ui.label(
             ctx,
-            "设置两版文稿的默认风格、语言（中 / 英 / 匈牙利语）与对照预览。修改立即保存，输入法下次生成即生效。",
+            "设置快捷触发、默认风格与语言（中 / 英 / 匈牙利语）。修改立即保存，输入法即时生效。",
             12f,
             R.color.text_secondary,
         )
+
+        // 切键盘检测到新复制消息自动生成开关
+        val autoGenCard = Ui.card(ctx)
+        val autoGenBtn = Ui.button(
+            ctx,
+            toggleLabel(cfg.autoGenerateOnNewClipboard),
+            primary = cfg.autoGenerateOnNewClipboard,
+            sizeSp = 13f,
+        )
+        autoGenBtn.setOnClickListener {
+            val next = !JevStore.loadConfig().autoGenerateOnNewClipboard
+            save { it.copy(autoGenerateOnNewClipboard = next) }
+            autoGenBtn.text = toggleLabel(next)
+            Ui.styleButton(ctx, autoGenBtn, next)
+        }
+        autoGenCard.addView(
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    Ui.label(
+                        ctx,
+                        "切出键盘检测到新复制消息自动生成",
+                        13f,
+                        R.color.text_primary,
+                        bold = true,
+                    ),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(Ui.space(ctx, 8, horizontal = true))
+                addView(
+                    autoGenBtn,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 36)),
+                )
+            },
+        )
+        autoGenCard.addView(Ui.space(ctx, 4))
+        autoGenCard.addView(
+            Ui.label(
+                ctx,
+                "开启后，你在聊天里复制新消息并切换到「双版回信键盘」时会自动起跑流式生成（同条消息不重复触发，密码框不触发）。",
+                11f,
+                R.color.text_secondary,
+            ),
+        )
+        out += autoGenCard
 
         // 默认语气风格 (2x2)
         val styleCard = Ui.card(ctx)
@@ -85,7 +131,7 @@ object PreferencesPage {
         langCard.addView(langRow2)
         out += langCard
 
-        // 外语回复附带中文对照预览开关
+        // 每次自动附带中文对照（默认关闭以启用极速 SSE 流式）
         val previewCard = Ui.card(ctx)
         val previewToggleBtn = Ui.button(
             ctx,
@@ -106,7 +152,7 @@ object PreferencesPage {
                 addView(
                     Ui.label(
                         ctx,
-                        "外语回复附带中文对照预览",
+                        "外语回复每次自动附带中文对照",
                         13f,
                         R.color.text_primary,
                         bold = true,
@@ -124,7 +170,7 @@ object PreferencesPage {
         previewCard.addView(
             Ui.label(
                 ctx,
-                "开启后，生成英文或匈牙利语回复时会在卡片下方显示简短中文译文方便核对；点击填入或复制时仍只插入纯净外语正文。",
+                "建议关闭（默认）：走单次 SSE 实时流式输出，速度翻倍且「简略版」秒出，随时点卡片上的「查中文 / 译对方」按需翻译即可。开启后每次生成会多等 3 段中文译文。",
                 11f,
                 R.color.text_secondary,
             ),
@@ -188,7 +234,7 @@ object PreferencesPage {
         profileCard.addView(
             Ui.label(
                 ctx,
-                "例如：我在布达佩斯做外贸/生活，对客户和长辈用匈语敬称 Ön；或：尽量避免过多表情符号。",
+                "例如：我在布达佩斯工作生活，对客户用匈语敬称 Ön；或：尽量避免过多表情符号。",
                 11f,
                 R.color.text_secondary,
             ),

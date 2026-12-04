@@ -1,6 +1,9 @@
 package com.jev.simple.core
 
-// MARK: - 双版回信 Prompt 工程与解析（中 / 英 / 匈三语）
+// MARK: - 双版回信 Prompt 工程与解析（中 / 英 / 匈三语 + 流式分段解析）
+
+const val STREAM_BRIEF_MARKER = "===BRIEF==="
+const val STREAM_FULL_MARKER = "===FULL==="
 
 data class DualDraft(
     val brief: String,
@@ -14,6 +17,76 @@ data class RefinedDraft(
     val text: String,
     val zhPreview: String = "",
 )
+
+data class StreamDraftSnapshot(
+    val brief: String,
+    val comprehensive: String,
+    val briefDone: Boolean,
+    val comprehensiveDone: Boolean,
+)
+
+// MARK: - 极速流式分段 Prompt（单次请求先吐简略版，紧接着吐全面版）
+
+fun buildStreamDualReplyPrompt(
+    incomingMessage: String,
+    userDraftHint: String?,
+    style: ReplyStyle,
+    intent: ReplyIntent,
+    language: ReplyLanguage,
+    cfg: JevConfig,
+): String {
+    val profileBlock = cfg.userProfile.trim().let {
+        if (it.isNotEmpty()) "我的背景：$it\n" else ""
+    }
+    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        "我的要点：「$it」\n"
+    } ?: ""
+    val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
+    val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
+
+    return """手机聊天回复助手（支持中/英/匈三语，适用 WhatsApp/Viber/微信/短信）。
+对方消息：「${incomingMessage.trim()}」
+${hintBlock}${profileBlock}语言：${language.promptRule}
+语气：${style.label}（${style.promptRule}）
+态度：${intent.label}（${intent.promptRule}）
+
+严格按下方两段格式输出可直接发送的纯文本，不要任何前缀、引号、Markdown 加粗或额外解释：
+$STREAM_BRIEF_MARKER
+（$briefRule）
+$STREAM_FULL_MARKER
+（$compRule）"""
+}
+
+fun buildStreamPolishPrompt(
+    userDraft: String,
+    style: ReplyStyle,
+    language: ReplyLanguage,
+    cfg: JevConfig,
+): String {
+    val profileBlock = cfg.userProfile.trim().let {
+        if (it.isNotEmpty()) "我的背景：$it\n" else ""
+    }
+    val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
+    val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
+
+    return """手机聊天草稿润色助手（支持中/英/匈三语）。保留原意改写下面这段草稿：
+「${userDraft.trim()}」
+${profileBlock}语言：${language.promptRule}
+语气：${style.label}（${style.promptRule}）
+
+严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：
+$STREAM_BRIEF_MARKER
+（$briefRule）
+$STREAM_FULL_MARKER
+（$compRule）"""
+}
+
+fun buildTranslateToZhPrompt(text: String): String =
+    """将下面这段聊天内容准确、自然地翻译成简体中文。只输出译文正文，不要解释、不要引号、不要前缀：
+
+${text.trim()}"""
+
+// MARK: - 结构化 JSON Prompt（用于开启自动中文对照时）
 
 fun buildDualReplyPrompt(
     incomingMessage: String,
@@ -137,6 +210,146 @@ ${action.instruction}
 $outputSpec"""
 }
 
+// MARK: - 流式分段解析器
+
+object StreamDraftParser {
+
+    private val briefMarkerRegex = Regex(
+        pattern = """^[ \t]*(?:={2,4}\s*(?:BRIEF|简略版?)\s*={2,4}|【\s*简略版?\s*】|(?:\*\*|__)?(?:简略版|Brief(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?""",
+        options = setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE),
+    )
+
+    private val fullMarkerRegex = Regex(
+        pattern = """^[ \t]*(?:={2,4}\s*(?:FULL|COMPREHENSIVE|全面版?)\s*={2,4}|【\s*全面版?\s*】|(?:\*\*|__)?(?:全面版|Comprehensive(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?""",
+        options = setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE),
+    )
+
+    private val fullMarkerPrefixes = listOf(
+        "===FULL===",
+        "=== FULL ===",
+        "===COMPREHENSIVE===",
+        "【全面版】",
+        "全面版：",
+        "全面版:",
+    )
+
+    private val briefMarkerPrefixes = listOf(
+        "===BRIEF===",
+        "=== BRIEF ===",
+    )
+
+    fun parse(accumulated: String, finished: Boolean): StreamDraftSnapshot {
+        var text = accumulated.replace("\r\n", "\n")
+        text = text.replace(Regex("""^```[a-zA-Z0-9_-]*[ \t]*\n?"""), "")
+        if (finished) {
+            text = text.replace(Regex("""\n?```[ \t]*$"""), "")
+        }
+
+        val fullMatch = fullMarkerRegex.find(text)
+        val briefMatch = briefMarkerRegex.find(text)
+
+        if (fullMatch != null && (briefMatch == null || briefMatch.range.first < fullMatch.range.first)) {
+            val briefStart = if (briefMatch != null) briefMatch.range.last + 1 else 0
+            val rawBrief = text.substring(briefStart, fullMatch.range.first)
+            val rawComp = text.substring(fullMatch.range.last + 1)
+            val brief = cleanStreamChunk(rawBrief, trimEnd = true)
+            val comp = cleanStreamChunk(rawComp, trimEnd = finished)
+            return StreamDraftSnapshot(
+                brief = brief,
+                comprehensive = comp,
+                briefDone = true,
+                comprehensiveDone = finished,
+            )
+        }
+
+        // 尚未遇到 FULL 标记
+        if (briefMatch != null) {
+            var rawBrief = text.substring(briefMatch.range.last + 1)
+            if (!finished) {
+                rawBrief = trimTrailingPartialMarker(rawBrief, fullMarkerPrefixes)
+            }
+            val brief = cleanStreamChunk(rawBrief, trimEnd = finished)
+            if (finished) {
+                // 结束时若模型意外输出了 JSON 或无 FULL 标记的单段内容，做兜底解析
+                val jsonFallback = runCatching { DualReplyParser.parseDualDraft(text) }.getOrNull()
+                if (jsonFallback != null) {
+                    return StreamDraftSnapshot(
+                        brief = jsonFallback.brief,
+                        comprehensive = jsonFallback.comprehensive,
+                        briefDone = true,
+                        comprehensiveDone = true,
+                    )
+                }
+            }
+            return StreamDraftSnapshot(
+                brief = brief,
+                comprehensive = "",
+                briefDone = finished,
+                comprehensiveDone = finished,
+            )
+        }
+
+        // 既没有 FULL 也没有 BRIEF 标记
+        if (finished) {
+            val fallback = runCatching { DualReplyParser.parseDualDraft(text) }.getOrNull()
+            if (fallback != null) {
+                return StreamDraftSnapshot(
+                    brief = fallback.brief,
+                    comprehensive = fallback.comprehensive,
+                    briefDone = true,
+                    comprehensiveDone = true,
+                )
+            }
+            val single = cleanStreamChunk(text, trimEnd = true)
+            return StreamDraftSnapshot(
+                brief = single,
+                comprehensive = "",
+                briefDone = true,
+                comprehensiveDone = true,
+            )
+        }
+
+        // 流式初期尚未收到完整标记：若开头正在拼 ===BRIEF=== 或 JSON，则先等待；否则直出正文
+        val trimmedStart = text.trimStart()
+        val looksLikePendingMarker = briefMarkerPrefixes.any {
+            it.startsWith(trimmedStart, ignoreCase = true)
+        } || trimmedStart.startsWith("{")
+        if (looksLikePendingMarker) {
+            return StreamDraftSnapshot(
+                brief = "",
+                comprehensive = "",
+                briefDone = false,
+                comprehensiveDone = false,
+            )
+        }
+
+        val guarded = trimTrailingPartialMarker(text, fullMarkerPrefixes)
+        return StreamDraftSnapshot(
+            brief = cleanStreamChunk(guarded, trimEnd = false),
+            comprehensive = "",
+            briefDone = false,
+            comprehensiveDone = false,
+        )
+    }
+
+    private fun trimTrailingPartialMarker(text: String, markers: List<String>): String {
+        val lastNl = text.lastIndexOf('\n')
+        val tail = if (lastNl >= 0) text.substring(lastNl + 1) else text
+        val tailTrim = tail.trimStart()
+        if (tailTrim.isEmpty()) return text
+        val isPartial = markers.any { marker ->
+            marker.startsWith(tailTrim, ignoreCase = true)
+        }
+        if (!isPartial) return text
+        return if (lastNl >= 0) text.substring(0, lastNl) else ""
+    }
+
+    private fun cleanStreamChunk(raw: String, trimEnd: Boolean): String {
+        val s = raw.trimStart()
+        return if (trimEnd) DualReplyParser.cleanStreamingFinal(s) else s
+    }
+}
+
 // MARK: - 输出解析与清洗
 
 object DualReplyParser {
@@ -223,6 +436,8 @@ object DualReplyParser {
         if (s.isEmpty()) throw JevErrors.emptyReply()
         return s
     }
+
+    fun cleanStreamingFinal(raw: String): String = cleanBody(raw)
 
     private fun firstNonEmpty(obj: org.json.JSONObject, keys: List<String>): String? {
         for (k in keys) {

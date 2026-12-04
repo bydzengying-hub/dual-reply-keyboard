@@ -45,11 +45,19 @@ val PROVIDER_PRESETS: List<ProviderPreset> = listOf(
     ),
     ProviderPreset(
         id = "gemini",
-        name = "Google Gemini（OpenAI 兼容）",
+        name = "Google Gemini（3.5 Flash-Lite 极速）",
         kind = APIKind.OPENAI,
         base = "https://generativelanguage.googleapis.com/v1beta/openai",
-        model = "gemini-2.5-flash",
+        model = "gemini-3.5-flash-lite",
         keyHint = "Google AI Studio 的 AIza…",
+    ),
+    ProviderPreset(
+        id = "groq",
+        name = "Groq 极速（llama-3.3-70b，亚秒级）",
+        kind = APIKind.OPENAI,
+        base = "https://api.groq.com/openai/v1",
+        model = "llama-3.3-70b-versatile",
+        keyHint = "console.groq.com 的 gsk_…",
     ),
     ProviderPreset(
         id = "openrouter",
@@ -276,7 +284,9 @@ data class JevConfig(
     val comprehensiveGuidance: String = DEFAULT_COMPREHENSIVE_GUIDANCE,
     val userProfile: String = "",
     val autoSwitchOnEdit: Boolean = true,
-    val showChinesePreview: Boolean = true,
+    val showChinesePreview: Boolean = false,
+    val autoGenerateOnNewClipboard: Boolean = true,
+    val fastMode: Boolean = true,
 ) {
     val generation: GenCredentials
         get() = GenCredentials(
@@ -300,25 +310,33 @@ data class JevConfig(
         put("userProfile", userProfile)
         put("autoSwitchOnEdit", autoSwitchOnEdit)
         put("showChinesePreview", showChinesePreview)
+        put("autoGenerateOnNewClipboard", autoGenerateOnNewClipboard)
+        put("fastMode", fastMode)
     }
 
     companion object {
-        fun fromJson(o: JSONObject): JevConfig = JevConfig(
-            genKind = APIKind.from(o.optString("genKind", APIKind.OPENAI.id)),
-            genBase = o.optString("genBase", "https://api.openai.com/v1"),
-            genKey = o.optString("genKey", ""),
-            genModel = o.optString("genModel", "gpt-4o-mini"),
-            genExtraJSON = o.optString("genExtraJSON", ""),
-            defaultStyle = ReplyStyle.fromId(o.optString("defaultStyle", ReplyStyle.NATURAL.id)),
-            defaultLanguage = ReplyLanguage.fromId(o.optString("defaultLanguage", ReplyLanguage.AUTO.id)),
-            briefGuidance = o.optString("briefGuidance", DEFAULT_BRIEF_GUIDANCE)
-                .ifBlank { DEFAULT_BRIEF_GUIDANCE },
-            comprehensiveGuidance = o.optString("comprehensiveGuidance", DEFAULT_COMPREHENSIVE_GUIDANCE)
-                .ifBlank { DEFAULT_COMPREHENSIVE_GUIDANCE },
-            userProfile = o.optString("userProfile", ""),
-            autoSwitchOnEdit = o.optBoolean("autoSwitchOnEdit", true),
-            showChinesePreview = o.optBoolean("showChinesePreview", true),
-        )
+        fun fromJson(o: JSONObject): JevConfig {
+            val isV12OrNewer = o.has("fastMode")
+            return JevConfig(
+                genKind = APIKind.from(o.optString("genKind", APIKind.OPENAI.id)),
+                genBase = o.optString("genBase", "https://api.openai.com/v1"),
+                genKey = o.optString("genKey", ""),
+                genModel = o.optString("genModel", "gpt-4o-mini"),
+                genExtraJSON = o.optString("genExtraJSON", ""),
+                defaultStyle = ReplyStyle.fromId(o.optString("defaultStyle", ReplyStyle.NATURAL.id)),
+                defaultLanguage = ReplyLanguage.fromId(o.optString("defaultLanguage", ReplyLanguage.AUTO.id)),
+                briefGuidance = o.optString("briefGuidance", DEFAULT_BRIEF_GUIDANCE)
+                    .ifBlank { DEFAULT_BRIEF_GUIDANCE },
+                comprehensiveGuidance = o.optString("comprehensiveGuidance", DEFAULT_COMPREHENSIVE_GUIDANCE)
+                    .ifBlank { DEFAULT_COMPREHENSIVE_GUIDANCE },
+                userProfile = o.optString("userProfile", ""),
+                autoSwitchOnEdit = o.optBoolean("autoSwitchOnEdit", true),
+                // 从 v1.1.0 升级到 v1.2.0 时迁移为默认极速纯正文流式，后续用户开关会永久保留
+                showChinesePreview = if (isV12OrNewer) o.optBoolean("showChinesePreview", false) else false,
+                autoGenerateOnNewClipboard = o.optBoolean("autoGenerateOnNewClipboard", true),
+                fastMode = o.optBoolean("fastMode", true),
+            )
+        }
     }
 }
 

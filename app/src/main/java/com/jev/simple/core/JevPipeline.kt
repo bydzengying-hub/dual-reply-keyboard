@@ -2,7 +2,7 @@ package com.jev.simple.core
 
 import kotlinx.coroutines.CancellationException
 
-// MARK: - 单步双版生成管线（含中文对照预览）
+// MARK: - 双版生成管线（默认 SSE 单次流式秒出 + 可选自动中文对照 + 按需翻译）
 
 enum class GenerationSource(val label: String) {
     CLIPBOARD("基于对方消息"),
@@ -20,6 +20,8 @@ data class DualReplyResult(
     val comprehensiveZh: String = "",
     val incomingZh: String = "",
     val elapsedSec: Double = 0.0,
+    val streaming: Boolean = false,
+    val briefReady: Boolean = false,
     val fatalError: String? = null,
 )
 
@@ -40,6 +42,7 @@ class JevPipeline(private val cfg: JevConfig) {
         style: ReplyStyle,
         intent: ReplyIntent,
         language: ReplyLanguage,
+        onUpdate: (suspend (DualReplyResult) -> Unit)? = null,
     ): DualReplyResult {
         val start = System.currentTimeMillis()
         fun elapsed() = (System.currentTimeMillis() - start) / 1000.0
@@ -66,24 +69,73 @@ class JevPipeline(private val cfg: JevConfig) {
         }
 
         return try {
-            val dual = draft.generateDualReply(
-                incomingMessage = msg,
-                userDraftHint = hint,
-                style = style,
-                intent = intent,
-                language = language,
-            )
-            DualReplyResult(
-                source = source,
-                sourceText = msg,
-                userHint = hint,
-                brief = dual.brief,
-                comprehensive = dual.comprehensive,
-                briefZh = dual.briefZh,
-                comprehensiveZh = dual.comprehensiveZh,
-                incomingZh = dual.incomingZh,
-                elapsedSec = elapsed(),
-            )
+            if (!cfg.showChinesePreview) {
+                var lastEmitMs = 0L
+                var prevBriefDone = false
+                val finalRaw = draft.streamDualReply(
+                    incomingMessage = msg,
+                    userDraftHint = hint,
+                    style = style,
+                    intent = intent,
+                    language = language,
+                ) { accumulated ->
+                    if (onUpdate == null) return@streamDualReply
+                    val snap = StreamDraftParser.parse(accumulated, finished = false)
+                    val now = System.currentTimeMillis()
+                    val flippedDone = !prevBriefDone && snap.briefDone
+                    if (flippedDone || now - lastEmitMs >= STREAM_THROTTLE_MS) {
+                        prevBriefDone = snap.briefDone
+                        lastEmitMs = now
+                        onUpdate(
+                            DualReplyResult(
+                                source = source,
+                                sourceText = msg,
+                                userHint = hint,
+                                brief = snap.brief,
+                                comprehensive = snap.comprehensive,
+                                elapsedSec = elapsed(),
+                                streaming = true,
+                                briefReady = snap.briefDone || snap.brief.isNotEmpty(),
+                            ),
+                        )
+                    }
+                }
+                val finalSnap = StreamDraftParser.parse(finalRaw, finished = true)
+                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank()) {
+                    throw JevErrors.emptyReply()
+                }
+                DualReplyResult(
+                    source = source,
+                    sourceText = msg,
+                    userHint = hint,
+                    brief = finalSnap.brief,
+                    comprehensive = finalSnap.comprehensive,
+                    elapsedSec = elapsed(),
+                    streaming = false,
+                    briefReady = true,
+                )
+            } else {
+                val dual = draft.generateDualReply(
+                    incomingMessage = msg,
+                    userDraftHint = hint,
+                    style = style,
+                    intent = intent,
+                    language = language,
+                )
+                DualReplyResult(
+                    source = source,
+                    sourceText = msg,
+                    userHint = hint,
+                    brief = dual.brief,
+                    comprehensive = dual.comprehensive,
+                    briefZh = dual.briefZh,
+                    comprehensiveZh = dual.comprehensiveZh,
+                    incomingZh = dual.incomingZh,
+                    elapsedSec = elapsed(),
+                    streaming = false,
+                    briefReady = true,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -101,6 +153,7 @@ class JevPipeline(private val cfg: JevConfig) {
         userDraft: String,
         style: ReplyStyle,
         language: ReplyLanguage,
+        onUpdate: (suspend (DualReplyResult) -> Unit)? = null,
     ): DualReplyResult {
         val start = System.currentTimeMillis()
         fun elapsed() = (System.currentTimeMillis() - start) / 1000.0
@@ -122,20 +175,65 @@ class JevPipeline(private val cfg: JevConfig) {
         }
 
         return try {
-            val dual = draft.polishUserDraft(
-                userDraft = text,
-                style = style,
-                language = language,
-            )
-            DualReplyResult(
-                source = GenerationSource.USER_DRAFT,
-                sourceText = text,
-                brief = dual.brief,
-                comprehensive = dual.comprehensive,
-                briefZh = dual.briefZh,
-                comprehensiveZh = dual.comprehensiveZh,
-                elapsedSec = elapsed(),
-            )
+            if (!cfg.showChinesePreview) {
+                var lastEmitMs = 0L
+                var prevBriefDone = false
+                val finalRaw = draft.streamPolishDraft(
+                    userDraft = text,
+                    style = style,
+                    language = language,
+                ) { accumulated ->
+                    if (onUpdate == null) return@streamPolishDraft
+                    val snap = StreamDraftParser.parse(accumulated, finished = false)
+                    val now = System.currentTimeMillis()
+                    val flippedDone = !prevBriefDone && snap.briefDone
+                    if (flippedDone || now - lastEmitMs >= STREAM_THROTTLE_MS) {
+                        prevBriefDone = snap.briefDone
+                        lastEmitMs = now
+                        onUpdate(
+                            DualReplyResult(
+                                source = GenerationSource.USER_DRAFT,
+                                sourceText = text,
+                                brief = snap.brief,
+                                comprehensive = snap.comprehensive,
+                                elapsedSec = elapsed(),
+                                streaming = true,
+                                briefReady = snap.briefDone || snap.brief.isNotEmpty(),
+                            ),
+                        )
+                    }
+                }
+                val finalSnap = StreamDraftParser.parse(finalRaw, finished = true)
+                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank()) {
+                    throw JevErrors.emptyReply()
+                }
+                DualReplyResult(
+                    source = GenerationSource.USER_DRAFT,
+                    sourceText = text,
+                    brief = finalSnap.brief,
+                    comprehensive = finalSnap.comprehensive,
+                    elapsedSec = elapsed(),
+                    streaming = false,
+                    briefReady = true,
+                )
+            } else {
+                val dual = draft.polishUserDraft(
+                    userDraft = text,
+                    style = style,
+                    language = language,
+                )
+                DualReplyResult(
+                    source = GenerationSource.USER_DRAFT,
+                    sourceText = text,
+                    brief = dual.brief,
+                    comprehensive = dual.comprehensive,
+                    briefZh = dual.briefZh,
+                    comprehensiveZh = dual.comprehensiveZh,
+                    elapsedSec = elapsed(),
+                    streaming = false,
+                    briefReady = true,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -171,5 +269,25 @@ class JevPipeline(private val cfg: JevConfig) {
         } catch (e: Exception) {
             RefineResult(error = e.message ?: "微调失败，请重试")
         }
+    }
+
+    suspend fun translateToZh(text: String): RefineResult {
+        val clean = text.trim()
+        if (clean.isEmpty()) return RefineResult(error = "没有可翻译的内容")
+        if (!draft.isConfigured) {
+            return RefineResult(error = "请先打开「双版回信」App →「模型」页填写 API Key。")
+        }
+
+        return try {
+            RefineResult(text = draft.translateToZh(clean))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RefineResult(error = e.message ?: "翻译失败，请重试")
+        }
+    }
+
+    companion object {
+        private const val STREAM_THROTTLE_MS = 60L
     }
 }

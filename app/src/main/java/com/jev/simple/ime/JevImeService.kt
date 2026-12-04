@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -36,16 +37,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 双版回信键盘：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
+ * 双版回信键盘 v1.2.0：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
  *
- * 三种工作流：
- *   1. 选择使用：复制对方消息 → 一键生成【简略版 + 全面版】→ 点「仅填入」直接发出。
- *   2. 文稿修改：点「填入并编辑」自动切回常规打字键盘增删改，或在面板内点「AI 微调」。
- *   3. 自己编辑：用常规键盘输入草稿后，切回本面板点「润色我写的内容」输出简略/全面两版。
+ * 极速体验：
+ *   1. 切出键盘检测到新复制消息自动 SSE 流式生成，~1 秒先弹出「⚡ 简略版」，随后补齐「📄 全面版」。
+ *   2. 默认生成纯净外语/中文正文，卡片旁提供一键「查中文」与「译对方」按需核对；填入永远只插纯净正文。
+ *   3. 结果页内直接支持切换「意图 / 语气 / 语言（同对方·中文·EN·HU）」重生成，无需返回。
  */
 class JevImeService : InputMethodService() {
 
@@ -66,6 +68,8 @@ class JevImeService : InputMethodService() {
     private var refiningIsBrief: Boolean = true
     private var lastRefineAction: RefineAction? = null
     private var lastInsertedText: String? = null
+    private var lastAutoTriggeredClipboard: String? = null
+    private var requestSeq: Long = 0L
 
     private var lastClipboardReq: String = ""
     private var lastUserHintReq: String? = null
@@ -75,6 +79,26 @@ class JevImeService : InputMethodService() {
     private var flashTarget: TextView? = null
     private var statusDot: View? = null
     private var job: Job? = null
+    private var translateJob: Job? = null
+
+    // Result 视图原地刷新句柄（流式更新不重建 View，保证点按顺滑）
+    private var resultMetaLabel: TextView? = null
+    private var incomingZhLabel: TextView? = null
+    private var translateIncomingBtn: TextView? = null
+    private var briefBodyView: TextView? = null
+    private var briefCountView: TextView? = null
+    private var briefZhView: TextView? = null
+    private var briefTranslateBtn: TextView? = null
+    private var briefEditBtn: TextView? = null
+    private var briefInsertBtn: TextView? = null
+    private var briefRefineBtn: TextView? = null
+    private var compBodyView: TextView? = null
+    private var compCountView: TextView? = null
+    private var compZhView: TextView? = null
+    private var compTranslateBtn: TextView? = null
+    private var compEditBtn: TextView? = null
+    private var compInsertBtn: TextView? = null
+    private var compRefineBtn: TextView? = null
 
     private lateinit var root: PanelLayout
     private lateinit var contentHost: LinearLayout
@@ -153,16 +177,54 @@ class JevImeService : InputMethodService() {
             lastInsertedText = null
         }
         updateTopBarDot()
+        prewarm()
+
+        val cfg = JevStore.loadConfig()
+        if (cfg.autoGenerateOnNewClipboard &&
+            JevPipeline(cfg).isConfigured &&
+            !isSensitiveField(info) &&
+            mode != Mode.LOADING &&
+            currentResult?.streaming != true
+        ) {
+            val clip = readClipboardText()
+            if (clip.isNotEmpty() &&
+                clip.length <= 3000 &&
+                clip != lastAutoTriggeredClipboard &&
+                clip != lastInsertedText
+            ) {
+                lastAutoTriggeredClipboard = clip
+                val fieldText = readInputFieldText()
+                val hint = if (fieldText.isNotEmpty() && fieldText != lastInsertedText) fieldText else null
+                runClipboardGeneration(clip, hint)
+                return
+            }
+        }
+
         if (mode == Mode.IDLE) {
             render()
         }
-        prewarm()
     }
 
     override fun onDestroy() {
         job?.cancel()
+        translateJob?.cancel()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun isSensitiveField(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return when (cls) {
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER ->
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
     }
 
     private fun prewarm() {
@@ -276,7 +338,7 @@ class JevImeService : InputMethodService() {
         val total = chrome + fixed + scrollNatural
 
         val minH = Ui.dp(this, 210)
-        val maxH = (dm.heightPixels * 0.55).toInt()
+        val maxH = (dm.heightPixels * 0.56).toInt()
         val target = total.coerceIn(minH, maxH)
 
         scrollView?.let { sv ->
@@ -297,6 +359,26 @@ class JevImeService : InputMethodService() {
 
     // MARK: - 状态渲染
 
+    private fun clearResultHandles() {
+        resultMetaLabel = null
+        incomingZhLabel = null
+        translateIncomingBtn = null
+        briefBodyView = null
+        briefCountView = null
+        briefZhView = null
+        briefTranslateBtn = null
+        briefEditBtn = null
+        briefInsertBtn = null
+        briefRefineBtn = null
+        compBodyView = null
+        compCountView = null
+        compZhView = null
+        compTranslateBtn = null
+        compEditBtn = null
+        compInsertBtn = null
+        compRefineBtn = null
+    }
+
     private fun render() {
         if (!::contentHost.isInitialized) return
         updateTopBarDot()
@@ -304,6 +386,7 @@ class JevImeService : InputMethodService() {
         scrollView = null
         stageLabel = null
         flashTarget = null
+        clearResultHandles()
 
         val blocks: List<View> = when (mode) {
             Mode.IDLE -> buildIdle()
@@ -334,6 +417,186 @@ class JevImeService : InputMethodService() {
     private fun effectiveLanguage(): ReplyLanguage =
         selectedLanguageOverride ?: JevStore.loadConfig().defaultLanguage
 
+    // MARK: - 快捷芯片条（待机页与结果页复用）
+
+    private fun buildIntentChipStrip(onPicked: () -> Unit): HorizontalScrollView {
+        val intentBtns = ArrayList<Pair<ReplyIntent, TextView>>()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ReplyIntent.entries.forEachIndexed { idx, intent ->
+            if (idx > 0) row.addView(Ui.space(this, 6, horizontal = true))
+            val btn = chipButton(intent.label, selectedIntent == intent)
+            btn.setOnClickListener {
+                selectedIntent = intent
+                intentBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == selectedIntent)
+                }
+                onPicked()
+            }
+            intentBtns += intent to btn
+            row.addView(btn)
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
+    private fun buildStyleLangChipStrip(onPicked: () -> Unit): HorizontalScrollView {
+        val activeStyle = effectiveStyle()
+        val activeLang = effectiveLanguage()
+        val styleBtns = ArrayList<Pair<ReplyStyle, TextView>>()
+        val langBtns = ArrayList<Pair<ReplyLanguage, TextView>>()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ReplyStyle.entries.forEachIndexed { idx, st ->
+            if (idx > 0) row.addView(Ui.space(this, 6, horizontal = true))
+            val btn = chipButton(st.shortLabel, activeStyle == st)
+            btn.setOnClickListener {
+                selectedStyleOverride = st
+                styleBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == st)
+                }
+                onPicked()
+            }
+            styleBtns += st to btn
+            row.addView(btn)
+        }
+        row.addView(Ui.space(this, 8, horizontal = true))
+        row.addView(View(this).apply {
+            setBackgroundColor(Ui.color(this@JevImeService, R.color.card_border))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@JevImeService, 1), Ui.dp(this@JevImeService, 18))
+        })
+        row.addView(Ui.space(this, 8, horizontal = true))
+        ReplyLanguage.entries.forEachIndexed { idx, lang ->
+            if (idx > 0) row.addView(Ui.space(this, 6, horizontal = true))
+            val btn = chipButton(lang.shortLabel, activeLang == lang)
+            btn.setOnClickListener {
+                selectedLanguageOverride = lang
+                langBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == lang)
+                }
+                onPicked()
+            }
+            langBtns += lang to btn
+            row.addView(btn)
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
+    private fun buildCombinedQuickSwitchStrip(onPicked: () -> Unit): HorizontalScrollView {
+        val activeStyle = effectiveStyle()
+        val activeLang = effectiveLanguage()
+        val intentBtns = ArrayList<Pair<ReplyIntent, TextView>>()
+        val styleBtns = ArrayList<Pair<ReplyStyle, TextView>>()
+        val langBtns = ArrayList<Pair<ReplyLanguage, TextView>>()
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        ReplyIntent.entries.forEachIndexed { idx, intent ->
+            if (idx > 0) row.addView(Ui.space(this, 5, horizontal = true))
+            val btn = miniChipButton(intent.label, selectedIntent == intent)
+            btn.setOnClickListener {
+                selectedIntent = intent
+                intentBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == selectedIntent)
+                }
+                onPicked()
+            }
+            intentBtns += intent to btn
+            row.addView(btn)
+        }
+
+        row.addView(Ui.space(this, 7, horizontal = true))
+        row.addView(View(this).apply {
+            setBackgroundColor(Ui.color(this@JevImeService, R.color.card_border))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@JevImeService, 1), Ui.dp(this@JevImeService, 16))
+        })
+        row.addView(Ui.space(this, 7, horizontal = true))
+
+        ReplyLanguage.entries.forEachIndexed { idx, lang ->
+            if (idx > 0) row.addView(Ui.space(this, 5, horizontal = true))
+            val btn = miniChipButton(lang.shortLabel, activeLang == lang)
+            btn.setOnClickListener {
+                selectedLanguageOverride = lang
+                langBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == lang)
+                }
+                onPicked()
+            }
+            langBtns += lang to btn
+            row.addView(btn)
+        }
+
+        row.addView(Ui.space(this, 7, horizontal = true))
+        row.addView(View(this).apply {
+            setBackgroundColor(Ui.color(this@JevImeService, R.color.card_border))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@JevImeService, 1), Ui.dp(this@JevImeService, 16))
+        })
+        row.addView(Ui.space(this, 7, horizontal = true))
+
+        ReplyStyle.entries.forEachIndexed { idx, st ->
+            if (idx > 0) row.addView(Ui.space(this, 5, horizontal = true))
+            val btn = miniChipButton(st.shortLabel, activeStyle == st)
+            btn.setOnClickListener {
+                selectedStyleOverride = st
+                styleBtns.forEach { (item, view) ->
+                    Ui.styleButton(this@JevImeService, view, item == st)
+                }
+                onPicked()
+            }
+            styleBtns += st to btn
+            row.addView(btn)
+        }
+
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
+    private fun chipButton(title: String, selected: Boolean): TextView =
+        Ui.button(this, title, primary = selected, sizeSp = 12f).apply {
+            setPadding(
+                Ui.dp(this@JevImeService, 10),
+                Ui.dp(this@JevImeService, 5),
+                Ui.dp(this@JevImeService, 10),
+                Ui.dp(this@JevImeService, 5),
+            )
+        }
+
+    private fun miniChipButton(title: String, selected: Boolean): TextView =
+        Ui.button(this, title, primary = selected, sizeSp = 11f).apply {
+            setPadding(
+                Ui.dp(this@JevImeService, 8),
+                Ui.dp(this@JevImeService, 3),
+                Ui.dp(this@JevImeService, 8),
+                Ui.dp(this@JevImeService, 3),
+            )
+        }
+
     // MARK: - 待机视图
 
     private fun buildIdle(): List<View> {
@@ -342,7 +605,6 @@ class JevImeService : InputMethodService() {
         val clip = readClipboardText()
         val fieldText = readInputFieldText()
 
-        // 剪贴板预览卡
         val previewCard = Ui.card(this).apply {
             setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 8),
                 Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 8))
@@ -383,82 +645,9 @@ class JevImeService : InputMethodService() {
         }
         out += previewCard
 
-        // 第 1 行芯片：回复意图
-        val intentBtns = ArrayList<Pair<ReplyIntent, TextView>>()
-        val intentRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        ReplyIntent.entries.forEachIndexed { idx, intent ->
-            if (idx > 0) intentRow.addView(Ui.space(this, 6, horizontal = true))
-            val btn = chipButton(intent.label, selectedIntent == intent)
-            btn.setOnClickListener {
-                selectedIntent = intent
-                intentBtns.forEach { (item, view) ->
-                    Ui.styleButton(this@JevImeService, view, item == selectedIntent)
-                }
-            }
-            intentBtns += intent to btn
-            intentRow.addView(btn)
-        }
-        out += HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(intentRow)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
+        out += buildIntentChipStrip {}
+        out += buildStyleLangChipStrip {}
 
-        // 第 2 行芯片：风格 + 语言
-        val activeStyle = effectiveStyle()
-        val activeLang = effectiveLanguage()
-        val styleBtns = ArrayList<Pair<ReplyStyle, TextView>>()
-        val langBtns = ArrayList<Pair<ReplyLanguage, TextView>>()
-        val styleLangRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        ReplyStyle.entries.forEachIndexed { idx, st ->
-            if (idx > 0) styleLangRow.addView(Ui.space(this, 6, horizontal = true))
-            val btn = chipButton(st.shortLabel, activeStyle == st)
-            btn.setOnClickListener {
-                selectedStyleOverride = st
-                styleBtns.forEach { (item, view) ->
-                    Ui.styleButton(this@JevImeService, view, item == st)
-                }
-            }
-            styleBtns += st to btn
-            styleLangRow.addView(btn)
-        }
-        styleLangRow.addView(Ui.space(this, 8, horizontal = true))
-        styleLangRow.addView(View(this).apply {
-            setBackgroundColor(Ui.color(this@JevImeService, R.color.card_border))
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@JevImeService, 1), Ui.dp(this@JevImeService, 18))
-        })
-        styleLangRow.addView(Ui.space(this, 8, horizontal = true))
-        ReplyLanguage.entries.forEachIndexed { idx, lang ->
-            if (idx > 0) styleLangRow.addView(Ui.space(this, 6, horizontal = true))
-            val btn = chipButton(lang.shortLabel, activeLang == lang)
-            btn.setOnClickListener {
-                selectedLanguageOverride = lang
-                langBtns.forEach { (item, view) ->
-                    Ui.styleButton(this@JevImeService, view, item == lang)
-                }
-            }
-            langBtns += lang to btn
-            styleLangRow.addView(btn)
-        }
-        out += HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(styleLangRow)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-
-        // 主操作按钮：生成 2 版回复（简略 + 全面）
         out += Ui.button(this, "生成 2 版回复（简略 + 全面）", primary = true, sizeSp = 15f).apply {
             setOnClickListener { generateFromClipboard() }
             layoutParams = LinearLayout.LayoutParams(
@@ -467,7 +656,6 @@ class JevImeService : InputMethodService() {
             )
         }
 
-        // 次级操作行：润色我写的内容 + 自己打字
         val polishBtn = Ui.button(this, "润色我写的内容", primary = false, sizeSp = 13f).apply {
             setOnClickListener { polishInputDraft() }
         }
@@ -498,17 +686,7 @@ class JevImeService : InputMethodService() {
         return out
     }
 
-    private fun chipButton(title: String, selected: Boolean): TextView =
-        Ui.button(this, title, primary = selected, sizeSp = 12f).apply {
-            setPadding(
-                Ui.dp(this@JevImeService, 10),
-                Ui.dp(this@JevImeService, 5),
-                Ui.dp(this@JevImeService, 10),
-                Ui.dp(this@JevImeService, 5),
-            )
-        }
-
-    // MARK: - 加载视图
+    // MARK: - 加载视图（用于开启自动对照时的 JSON 请求）
 
     private fun buildLoading(): List<View> {
         val card = Ui.card(this)
@@ -545,75 +723,75 @@ class JevImeService : InputMethodService() {
         return listOf(card)
     }
 
-    // MARK: - 双版结果视图
+    // MARK: - 双版结果视图（支持流式原地刷新 + 结果页快捷重生成 + 按需查中文）
 
     private fun buildResult(): List<View> {
         val res = currentResult ?: return listOf(Ui.label(this, "暂无生成结果", 13f, R.color.text_secondary))
-        val showPreview = JevStore.loadConfig().showChinesePreview
         val out = ArrayList<View>()
 
-        // 顶部摘要栏：来源文案 + 耗时 + 换一版 + 返回
         val quoted = res.sourceText.replace('\n', ' ').let {
-            if (it.length > 26) it.take(26) + "…" else it
+            if (it.length > 18) it.take(18) + "…" else it
         }
-        val sourceLine = Ui.label(
-            this,
-            "${res.source.label}：「${quoted}」 · %.1fs".format(res.elapsedSec),
-            11f,
-            R.color.text_secondary,
-            lines = 1,
-        )
-        val regenBtn = Ui.button(this, "换一版", false, 12f).apply {
-            setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4),
-                Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4))
+        val metaLabel = Ui.label(this, formatResultMeta(res, quoted), 11f, R.color.text_secondary, lines = 1)
+        resultMetaLabel = metaLabel
+
+        val translateSrcBtn = Ui.button(this, "译对方", false, 11f).apply {
+            setPadding(Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3),
+                Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3))
+            visibility = if (res.source == GenerationSource.USER_DRAFT) View.GONE else View.VISIBLE
+            setOnClickListener { translateIncomingMessage() }
+        }
+        translateIncomingBtn = translateSrcBtn
+
+        val regenBtn = Ui.button(this, "换一版", false, 11f).apply {
+            setPadding(Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3),
+                Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3))
             setOnClickListener { regenerateLast() }
         }
-        val backBtn = Ui.button(this, "返回", false, 12f).apply {
-            setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4),
-                Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4))
-            setOnClickListener { setMode(Mode.IDLE) }
+        val backBtn = Ui.button(this, "返回", false, 11f).apply {
+            setPadding(Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3),
+                Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3))
+            setOnClickListener {
+                job?.cancel()
+                translateJob?.cancel()
+                setMode(Mode.IDLE)
+            }
         }
+
         out += LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(sourceLine, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(Ui.space(this@JevImeService, 6, horizontal = true))
+            addView(metaLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (res.source != GenerationSource.USER_DRAFT) {
+                addView(Ui.space(this@JevImeService, 4, horizontal = true))
+                addView(translateSrcBtn)
+            }
+            addView(Ui.space(this@JevImeService, 4, horizontal = true))
             addView(regenBtn)
-            addView(Ui.space(this@JevImeService, 6, horizontal = true))
+            addView(Ui.space(this@JevImeService, 4, horizontal = true))
             addView(backBtn)
         }
 
-        if (showPreview && res.incomingZh.isNotBlank()) {
-            out += Ui.label(
-                this,
-                "对方大意：${res.incomingZh}",
-                11f,
-                R.color.text_secondary,
-                lines = 2,
-            )
+        // 结果页直接切换 意图 / 语言 / 语气（点一下直接流式重生成）
+        if (res.source != GenerationSource.USER_DRAFT) {
+            out += buildCombinedQuickSwitchStrip { regenerateLast() }
+        } else {
+            out += buildStyleLangChipStrip { regenerateLast() }
         }
 
-        // 双版文稿滚动区
-        val cards = listOf(
-            draftCard(
-                badgeText = "⚡ 简略版",
-                badgeColorRes = R.color.brief_badge,
-                body = res.brief,
-                zhPreview = if (showPreview) res.briefZh else "",
-                isBrief = true,
-            ),
-            draftCard(
-                badgeText = "📄 全面版",
-                badgeColorRes = R.color.full_badge,
-                body = res.comprehensive,
-                zhPreview = if (showPreview) res.comprehensiveZh else "",
-                isBrief = false,
-            ),
-        )
+        val inZh = Ui.label(this, "", 11f, R.color.text_secondary, lines = 3).apply {
+            visibility = View.GONE
+        }
+        incomingZhLabel = inZh
+        out += inZh
+
+        val briefCard = buildDraftCard(isBrief = true)
+        val compCard = buildDraftCard(isBrief = false)
+
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(
-                Ui.stack(this@JevImeService, vertical = true, spacingDp = 8, children = cards),
+                Ui.stack(this@JevImeService, vertical = true, spacingDp = 8, children = listOf(briefCard, compCard)),
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -627,14 +805,13 @@ class JevImeService : InputMethodService() {
         scrollView = scroll
         out += scroll
 
-        // 底部控制栏：清空输入 + 发送（仅用户手动触发）
         val clearBtn = Ui.button(this, "清空输入", false, 12f).apply {
             setOnClickListener { clearInputField() }
-            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 36), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 1f)
         }
         val sendBtn = Ui.button(this, "发送", true, 13f).apply {
             setOnClickListener { sendMessage() }
-            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 36), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 1f)
         }
         out += LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -643,7 +820,7 @@ class JevImeService : InputMethodService() {
             addView(sendBtn)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                Ui.dp(this@JevImeService, 36),
+                Ui.dp(this@JevImeService, 34),
             )
         }
 
@@ -655,60 +832,80 @@ class JevImeService : InputMethodService() {
         )
         flashTarget = footer
         out += footer
+
+        updateResultViewsInPlace(res)
         return out
     }
 
-    private fun draftCard(
-        badgeText: String,
-        @androidx.annotation.ColorRes badgeColorRes: Int,
-        body: String,
-        zhPreview: String,
-        isBrief: Boolean,
-    ): LinearLayout {
+    private fun formatResultMeta(res: DualReplyResult, quoted: String): String =
+        if (res.streaming) {
+            "「${quoted}」 · 流式生成中 %.1fs".format(res.elapsedSec)
+        } else {
+            "「${quoted}」 · %.1fs".format(res.elapsedSec)
+        }
+
+    private fun buildDraftCard(isBrief: Boolean): LinearLayout {
         val card = Ui.card(this)
-        val badgeColor = Ui.color(this, badgeColorRes)
+        val badgeText = if (isBrief) "⚡ 简略版" else "📄 全面版"
+        val badgeColor = Ui.color(this, if (isBrief) R.color.brief_badge else R.color.full_badge)
+
+        val countView = Ui.label(this, "", 11f, R.color.text_secondary)
+        val translateBtn = Ui.button(this, "查中文", false, 11f).apply {
+            setPadding(Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 3),
+                Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 3))
+            setOnClickListener { translateDraftCard(isBrief) }
+        }
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(Ui.badge(this@JevImeService, badgeText, badgeColor, 11f))
             addView(Ui.space(this@JevImeService, 6, horizontal = true))
-            addView(
-                Ui.label(this@JevImeService, "${body.length} 字", 11f, R.color.text_secondary),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
+            addView(countView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(translateBtn)
         }
         card.addView(header)
         card.addView(Ui.space(this, 6))
 
-        val bodyView = Ui.label(this, body, 14f, R.color.text_primary)
+        val bodyView = Ui.label(this, "", 14f, R.color.text_primary)
         bodyView.setLineSpacing(Ui.dp(this, 2).toFloat(), 1.0f)
         card.addView(bodyView)
 
-        if (zhPreview.isNotBlank()) {
-            card.addView(Ui.space(this, 4))
-            card.addView(Ui.label(this, "中文对照：$zhPreview", 12f, R.color.text_secondary))
+        val zhView = Ui.label(this, "", 12f, R.color.text_secondary).apply {
+            visibility = View.GONE
         }
-        card.addView(Ui.space(this, 8))
+        card.addView(Ui.space(this, 4))
+        card.addView(zhView)
+        card.addView(Ui.space(this, 6))
 
         val editBtn = Ui.button(this, "填入并编辑", primary = true, sizeSp = 12f).apply {
             setPadding(Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6),
                 Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6))
-            setOnClickListener { insertAndEdit(body) }
+            setOnClickListener {
+                val text = (if (isBrief) currentResult?.brief else currentResult?.comprehensive).orEmpty().trim()
+                if (text.isNotEmpty()) insertAndEdit(text)
+            }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 1.2f)
         }
         val insertBtn = Ui.button(this, "仅填入", primary = false, sizeSp = 12f).apply {
             setPadding(Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6),
                 Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6))
-            setOnClickListener { insertOnly(body) }
+            setOnClickListener {
+                val text = (if (isBrief) currentResult?.brief else currentResult?.comprehensive).orEmpty().trim()
+                if (text.isNotEmpty()) insertOnly(text)
+            }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 0.9f)
         }
         val refineBtn = Ui.button(this, "AI 微调", primary = false, sizeSp = 12f).apply {
             setPadding(Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6),
                 Ui.dp(this@JevImeService, 6), Ui.dp(this@JevImeService, 6))
             setOnClickListener {
-                refiningIsBrief = isBrief
-                setMode(Mode.REFINE)
+                val text = (if (isBrief) currentResult?.brief else currentResult?.comprehensive).orEmpty().trim()
+                if (text.isNotEmpty()) {
+                    job?.cancel()
+                    refiningIsBrief = isBrief
+                    setMode(Mode.REFINE)
+                }
             }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 34), 0.9f)
         }
@@ -721,14 +918,109 @@ class JevImeService : InputMethodService() {
             addView(Ui.space(this@JevImeService, 6, horizontal = true))
             addView(refineBtn)
         })
+
+        if (isBrief) {
+            briefBodyView = bodyView
+            briefCountView = countView
+            briefZhView = zhView
+            briefTranslateBtn = translateBtn
+            briefEditBtn = editBtn
+            briefInsertBtn = insertBtn
+            briefRefineBtn = refineBtn
+        } else {
+            compBodyView = bodyView
+            compCountView = countView
+            compZhView = zhView
+            compTranslateBtn = translateBtn
+            compEditBtn = editBtn
+            compInsertBtn = insertBtn
+            compRefineBtn = refineBtn
+        }
         return card
+    }
+
+    private fun updateResultViewsInPlace(res: DualReplyResult) {
+        val quoted = res.sourceText.replace('\n', ' ').let {
+            if (it.length > 18) it.take(18) + "…" else it
+        }
+        resultMetaLabel?.text = formatResultMeta(res, quoted)
+
+        incomingZhLabel?.let { lbl ->
+            if (res.incomingZh.isNotBlank()) {
+                lbl.text = "对方大意：${res.incomingZh}"
+                lbl.visibility = View.VISIBLE
+            } else {
+                lbl.visibility = View.GONE
+            }
+        }
+
+        // 简略版卡
+        val hasBrief = res.brief.isNotBlank()
+        briefBodyView?.apply {
+            text = if (hasBrief) res.brief else "正在流式生成简略版…"
+            setTextColor(Ui.color(this@JevImeService, if (hasBrief) R.color.text_primary else R.color.text_secondary))
+        }
+        briefCountView?.text = if (hasBrief) {
+            if (res.streaming && !res.briefReady) "${res.brief.length} 字 · 生成中" else "${res.brief.length} 字"
+        } else {
+            "加载中"
+        }
+        briefZhView?.let { zv ->
+            if (res.briefZh.isNotBlank()) {
+                zv.text = "中文对照：${res.briefZh}"
+                zv.visibility = View.VISIBLE
+            } else {
+                zv.visibility = View.GONE
+            }
+        }
+        val briefUsable = hasBrief && (!res.streaming || res.briefReady || res.brief.length >= 4)
+        setActionEnabled(briefEditBtn, briefUsable)
+        setActionEnabled(briefInsertBtn, briefUsable)
+        setActionEnabled(briefRefineBtn, hasBrief && (!res.streaming || res.briefReady))
+        setActionEnabled(briefTranslateBtn, hasBrief && (!res.streaming || res.briefReady))
+
+        // 全面版卡
+        val hasComp = res.comprehensive.isNotBlank()
+        compBodyView?.apply {
+            text = when {
+                hasComp -> res.comprehensive
+                res.streaming && hasBrief -> "简略版已出（可直接点上方填入），全面版正在流式生成…"
+                res.streaming -> "等待简略版完成后继续生成…"
+                else -> "（未返回全面版，可点「换一版」重试）"
+            }
+            setTextColor(Ui.color(this@JevImeService, if (hasComp) R.color.text_primary else R.color.text_secondary))
+        }
+        compCountView?.text = when {
+            hasComp && res.streaming -> "${res.comprehensive.length} 字 · 生成中"
+            hasComp -> "${res.comprehensive.length} 字"
+            res.streaming -> "排队中"
+            else -> "0 字"
+        }
+        compZhView?.let { zv ->
+            if (res.comprehensiveZh.isNotBlank()) {
+                zv.text = "中文对照：${res.comprehensiveZh}"
+                zv.visibility = View.VISIBLE
+            } else {
+                zv.visibility = View.GONE
+            }
+        }
+        val compUsable = hasComp && !res.streaming
+        setActionEnabled(compEditBtn, hasComp)
+        setActionEnabled(compInsertBtn, hasComp)
+        setActionEnabled(compRefineBtn, compUsable)
+        setActionEnabled(compTranslateBtn, compUsable)
+    }
+
+    private fun setActionEnabled(view: TextView?, enabled: Boolean) {
+        view ?: return
+        view.isEnabled = enabled
+        view.alpha = if (enabled) 1.0f else 0.45f
     }
 
     // MARK: - 文稿微调视图
 
     private fun buildRefine(): List<View> {
         val res = currentResult ?: return listOf(Ui.label(this, "没有可微调的文稿", 13f, R.color.text_secondary))
-        val showPreview = JevStore.loadConfig().showChinesePreview
         val text = if (refiningIsBrief) res.brief else res.comprehensive
         val zhPreview = if (refiningIsBrief) res.briefZh else res.comprehensiveZh
         val badgeTitle = if (refiningIsBrief) "微调：⚡ 简略版" else "微调：📄 全面版"
@@ -744,18 +1036,23 @@ class JevImeService : InputMethodService() {
                 Ui.label(this@JevImeService, "${text.length} 字", 11f, R.color.text_secondary),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-            addView(Ui.button(this@JevImeService, "返回双版", false, 12f).apply {
-                setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4),
-                    Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4))
+            addView(Ui.button(this@JevImeService, "查中文", false, 11f).apply {
+                setPadding(Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 4),
+                    Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 4))
+                setOnClickListener { translateDraftCard(refiningIsBrief, refreshRefine = true) }
+            })
+            addView(Ui.space(this@JevImeService, 6, horizontal = true))
+            addView(Ui.button(this@JevImeService, "返回双版", false, 11f).apply {
+                setPadding(Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 4),
+                    Ui.dp(this@JevImeService, 8), Ui.dp(this@JevImeService, 4))
                 setOnClickListener { setMode(Mode.RESULT) }
             })
         }
         out += topRow
 
-        // 正在微调的文稿预览（可滚动）
         val bodyCard = Ui.card(this).apply {
             addView(Ui.label(this@JevImeService, text, 14f, R.color.text_primary))
-            if (showPreview && zhPreview.isNotBlank()) {
+            if (zhPreview.isNotBlank()) {
                 addView(Ui.space(this@JevImeService, 4))
                 addView(Ui.label(this@JevImeService, "中文对照：$zhPreview", 12f, R.color.text_secondary))
             }
@@ -777,7 +1074,6 @@ class JevImeService : InputMethodService() {
         scrollView = bodyScroll
         out += bodyScroll
 
-        // 两行微调按钮：第 1 行 4 个语气/篇幅按钮，第 2 行 3 个三语互译按钮
         val toneActions = listOf(
             RefineAction.SOFTER,
             RefineAction.MORE_FORMAL,
@@ -809,7 +1105,6 @@ class JevImeService : InputMethodService() {
             out += row
         }
 
-        // 底部填入/编辑操作
         val editBtn = Ui.button(this, "填入并编辑", true, 13f).apply {
             setOnClickListener { insertAndEdit(text) }
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@JevImeService, 36), 1.2f)
@@ -913,25 +1208,43 @@ class JevImeService : InputMethodService() {
             setMode(Mode.ERROR)
             return
         }
+        lastAutoTriggeredClipboard = clip
         val fieldText = readInputFieldText()
         val hint = if (fieldText.isNotEmpty() && fieldText != lastInsertedText) fieldText else null
         runClipboardGeneration(clip, hint)
     }
 
     private fun runClipboardGeneration(clip: String, hint: String?) {
+        requestSeq += 1
+        val reqId = requestSeq
         lastAction = LastAction.CLIPBOARD
         lastClipboardReq = clip
         lastUserHintReq = hint
-        loadingText = "正在生成简略版与全面版…"
-        setMode(Mode.LOADING)
 
         val cfg = JevStore.loadConfig()
         val pipeline = JevPipeline(cfg)
         val style = effectiveStyle()
         val intent = selectedIntent
         val lang = effectiveLanguage()
+        val src = if (hint.isNullOrBlank()) GenerationSource.CLIPBOARD else GenerationSource.CLIPBOARD_WITH_HINT
 
         job?.cancel()
+        translateJob?.cancel()
+
+        if (!cfg.showChinesePreview) {
+            currentResult = DualReplyResult(
+                source = src,
+                sourceText = clip,
+                userHint = hint,
+                streaming = true,
+                briefReady = false,
+            )
+            setMode(Mode.RESULT)
+        } else {
+            loadingText = "正在生成简略版与全面版…"
+            setMode(Mode.LOADING)
+        }
+
         job = scope.launch {
             val res = pipeline.generateFromClipboard(
                 incomingMessage = clip,
@@ -939,13 +1252,31 @@ class JevImeService : InputMethodService() {
                 style = style,
                 intent = intent,
                 language = lang,
+                onUpdate = { partial ->
+                    withContext(Dispatchers.Main) {
+                        if (reqId != requestSeq) return@withContext
+                        applyStreamingUpdate(partial)
+                    }
+                },
             )
+            if (reqId != requestSeq) return@launch
             if (res.fatalError != null) {
                 errorText = res.fatalError
                 setMode(Mode.ERROR)
             } else {
-                currentResult = res
-                setMode(Mode.RESULT)
+                val prev = currentResult
+                val merged = if (prev != null && prev.sourceText == res.sourceText) {
+                    res.copy(incomingZh = res.incomingZh.ifBlank { prev.incomingZh })
+                } else {
+                    res
+                }
+                currentResult = merged
+                if (mode == Mode.RESULT) {
+                    updateResultViewsInPlace(merged)
+                    root.post { refit() }
+                } else if (mode != Mode.REFINE) {
+                    setMode(Mode.RESULT)
+                }
             }
         }
     }
@@ -963,10 +1294,10 @@ class JevImeService : InputMethodService() {
     }
 
     private fun runPolishGeneration(draft: String) {
+        requestSeq += 1
+        val reqId = requestSeq
         lastAction = LastAction.POLISH
         lastPolishReq = draft
-        loadingText = "正在把你的草稿润色为简略与全面 2 版…"
-        setMode(Mode.LOADING)
 
         val cfg = JevStore.loadConfig()
         val pipeline = JevPipeline(cfg)
@@ -974,19 +1305,158 @@ class JevImeService : InputMethodService() {
         val lang = effectiveLanguage()
 
         job?.cancel()
+        translateJob?.cancel()
+
+        if (!cfg.showChinesePreview) {
+            currentResult = DualReplyResult(
+                source = GenerationSource.USER_DRAFT,
+                sourceText = draft,
+                streaming = true,
+                briefReady = false,
+            )
+            setMode(Mode.RESULT)
+        } else {
+            loadingText = "正在把你的草稿润色为简略与全面 2 版…"
+            setMode(Mode.LOADING)
+        }
+
         job = scope.launch {
             val res = pipeline.polishDraft(
                 userDraft = draft,
                 style = style,
                 language = lang,
+                onUpdate = { partial ->
+                    withContext(Dispatchers.Main) {
+                        if (reqId != requestSeq) return@withContext
+                        applyStreamingUpdate(partial)
+                    }
+                },
             )
+            if (reqId != requestSeq) return@launch
             if (res.fatalError != null) {
                 errorText = res.fatalError
                 setMode(Mode.ERROR)
             } else {
                 currentResult = res
-                setMode(Mode.RESULT)
+                if (mode == Mode.RESULT) {
+                    updateResultViewsInPlace(res)
+                    root.post { refit() }
+                } else if (mode != Mode.REFINE) {
+                    setMode(Mode.RESULT)
+                }
             }
+        }
+    }
+
+    private fun applyStreamingUpdate(partial: DualReplyResult) {
+        val prev = currentResult
+        val merged = if (prev != null && prev.sourceText == partial.sourceText) {
+            partial.copy(incomingZh = prev.incomingZh)
+        } else {
+            partial
+        }
+        currentResult = merged
+        if (mode == Mode.RESULT) {
+            updateResultViewsInPlace(merged)
+            val shouldRefit = (prev?.brief.isNullOrEmpty() && merged.brief.isNotEmpty()) ||
+                (prev?.briefReady != merged.briefReady) ||
+                (prev?.comprehensive.isNullOrEmpty() && merged.comprehensive.isNotEmpty()) ||
+                (merged.comprehensive.length - (prev?.comprehensive?.length ?: 0) >= 60) ||
+                (merged.brief.length - (prev?.brief?.length ?: 0) >= 40)
+            if (shouldRefit) {
+                root.post { refit() }
+            }
+        }
+    }
+
+    private fun translateIncomingMessage() {
+        val res = currentResult ?: return
+        if (res.sourceText.isBlank()) return
+        val reqId = requestSeq
+
+        incomingZhLabel?.apply {
+            text = "正在翻译对方消息…"
+            visibility = View.VISIBLE
+        }
+        setActionEnabled(translateIncomingBtn, false)
+        root.post { refit() }
+
+        translateJob?.cancel()
+        translateJob = scope.launch {
+            val tr = JevPipeline(JevStore.loadConfig()).translateToZh(res.sourceText)
+            if (reqId != requestSeq) return@launch
+            setActionEnabled(translateIncomingBtn, true)
+            if (tr.error != null) {
+                incomingZhLabel?.apply {
+                    text = "翻译失败：${tr.error}"
+                    visibility = View.VISIBLE
+                }
+            } else {
+                currentResult = currentResult?.copy(incomingZh = tr.text)
+                incomingZhLabel?.apply {
+                    text = "对方大意：${tr.text}"
+                    visibility = View.VISIBLE
+                }
+            }
+            root.post { refit() }
+        }
+    }
+
+    private fun translateDraftCard(isBrief: Boolean, refreshRefine: Boolean = false) {
+        val res = currentResult ?: return
+        val draftText = (if (isBrief) res.brief else res.comprehensive).trim()
+        if (draftText.isEmpty()) return
+        val reqId = requestSeq
+
+        if (!refreshRefine) {
+            val targetView = if (isBrief) briefZhView else compZhView
+            val btn = if (isBrief) briefTranslateBtn else compTranslateBtn
+            targetView?.apply {
+                text = "正在翻译中文对照…"
+                visibility = View.VISIBLE
+            }
+            setActionEnabled(btn, false)
+            root.post { refit() }
+        } else {
+            flash("正在翻译中文对照…", R.color.text_secondary)
+        }
+
+        translateJob?.cancel()
+        translateJob = scope.launch {
+            val tr = JevPipeline(JevStore.loadConfig()).translateToZh(draftText)
+            if (reqId != requestSeq) return@launch
+
+            if (!refreshRefine) {
+                val btn = if (isBrief) briefTranslateBtn else compTranslateBtn
+                setActionEnabled(btn, true)
+            }
+            if (tr.error != null) {
+                if (refreshRefine) {
+                    flash("翻译失败：${tr.error}", R.color.risk_max)
+                } else {
+                    val targetView = if (isBrief) briefZhView else compZhView
+                    targetView?.apply {
+                        text = "翻译失败：${tr.error}"
+                        visibility = View.VISIBLE
+                    }
+                }
+            } else {
+                currentResult = if (isBrief) {
+                    currentResult?.copy(briefZh = tr.text)
+                } else {
+                    currentResult?.copy(comprehensiveZh = tr.text)
+                }
+                if (refreshRefine && mode == Mode.REFINE) {
+                    render()
+                } else if (mode == Mode.RESULT) {
+                    val targetView = if (isBrief) briefZhView else compZhView
+                    targetView?.apply {
+                        text = "中文对照：${tr.text}"
+                        visibility = View.VISIBLE
+                    }
+                }
+            }
+            root.post { refit() }
         }
     }
 
@@ -1052,15 +1522,17 @@ class JevImeService : InputMethodService() {
 
     private fun insertOnly(text: String) {
         insertTextSmart(text)
-        flash("已填入输入框 · 可切换另一版或手动点击发送", R.color.risk_low)
+        flash("已填入纯净正文 · 可直接修改或手动点发送", R.color.risk_low)
     }
 
     private fun insertAndEdit(text: String) {
         insertTextSmart(text)
         if (JevStore.loadConfig().autoSwitchOnEdit) {
+            job?.cancel()
+            translateJob?.cancel()
             switchToPreviousOrNextKeyboard()
         } else {
-            flash("已填入输入框 · 点右上角「切回打字」即可编辑", R.color.risk_low)
+            flash("已填入纯净正文 · 点右上角「切回打字」即可编辑", R.color.risk_low)
         }
     }
 

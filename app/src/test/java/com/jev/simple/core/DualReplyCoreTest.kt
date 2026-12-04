@@ -135,6 +135,109 @@ class DualReplyCoreTest {
     }
 
     @Test
+    fun streamDraftParser_incrementalAndPartialMarkerGuard() {
+        // 1) 流式刚出简略版前缀
+        val s1 = StreamDraftParser.parse("===BRIEF===\nSzia! Igen", finished = false)
+        assertEquals("Szia! Igen", s1.brief)
+        assertEquals("", s1.comprehensive)
+        assertFalse(s1.briefDone)
+        assertFalse(s1.comprehensiveDone)
+
+        // 2) 尾部正在输出 ===FULL=== 半截标记，绝不能泄漏到界面
+        val s2 = StreamDraftParser.parse("===BRIEF===\n好的，没问题\n===FU", finished = false)
+        assertEquals("好的，没问题", s2.brief)
+        assertEquals("", s2.comprehensive)
+        assertFalse(s2.briefDone)
+
+        val s2b = StreamDraftParser.parse("===BRIEF===\n好的，没问题\n=", finished = false)
+        assertEquals("好的，没问题", s2b.brief)
+
+        // 3) FULL 标记完整出现后，briefDone 为 true，comprehensive 实时追加
+        val s3 = StreamDraftParser.parse("===BRIEF===\n好的，没问题\n===FULL===\n没问题，我明天", finished = false)
+        assertEquals("好的，没问题", s3.brief)
+        assertEquals("没问题，我明天", s3.comprehensive)
+        assertTrue(s3.briefDone)
+        assertFalse(s3.comprehensiveDone)
+
+        // 4) 流式结束（含多行全面版）
+        val s4 = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题\n===FULL===\n没问题，我明天上午发你。\n\n如果有调整我提前跟你说。",
+            finished = true,
+        )
+        assertEquals("好的，没问题", s4.brief)
+        assertTrue(s4.comprehensive.contains("\n\n"))
+        assertTrue(s4.briefDone)
+        assertTrue(s4.comprehensiveDone)
+
+        // 5) 兜底：模型未按标记输出而返回 JSON
+        val s5 = StreamDraftParser.parse("""{"brief":"收到","comprehensive":"好的收到，我下午两点前发您。"}""", finished = true)
+        assertEquals("收到", s5.brief)
+        assertEquals("好的收到，我下午两点前发您。", s5.comprehensive)
+        assertTrue(s5.briefDone)
+        assertTrue(s5.comprehensiveDone)
+    }
+
+    @Test
+    fun resolveExtraParams_geminiFastModeRules() {
+        val base = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+        // gemini-3.5-flash -> 注入 low
+        val p35 = JevDraft.resolveExtraParams(
+            GenCredentials(APIKind.OPENAI, base, "k", "gemini-3.5-flash", ""),
+            fastMode = true,
+        )
+        assertEquals("low", p35.optString("reasoning_effort"))
+
+        // gemini-3.5-flash-lite -> 不注入（保留原生更快的 minimal）
+        val p35Lite = JevDraft.resolveExtraParams(
+            GenCredentials(APIKind.OPENAI, base, "k", "gemini-3.5-flash-lite", ""),
+            fastMode = true,
+        )
+        assertFalse(p35Lite.has("reasoning_effort"))
+
+        // gemini-2.5-flash -> 注入 none
+        val p25 = JevDraft.resolveExtraParams(
+            GenCredentials(APIKind.OPENAI, base, "k", "gemini-2.5-flash", ""),
+            fastMode = true,
+        )
+        assertEquals("none", p25.optString("reasoning_effort"))
+
+        // 用户显式填写了 extraJSON 时不覆盖
+        val pCustom = JevDraft.resolveExtraParams(
+            GenCredentials(APIKind.OPENAI, base, "k", "gemini-3.5-flash", """{"reasoning_effort":"high"}"""),
+            fastMode = true,
+        )
+        assertEquals("high", pCustom.optString("reasoning_effort"))
+
+        // fastMode 关闭时不注入
+        val pOff = JevDraft.resolveExtraParams(
+            GenCredentials(APIKind.OPENAI, base, "k", "gemini-3.5-flash", ""),
+            fastMode = false,
+        )
+        assertFalse(pOff.has("reasoning_effort"))
+    }
+
+    @Test
+    fun extractStreamDelta_openaiAndAnthropic() {
+        val oaChunk = JSONObject().put(
+            "choices",
+            JSONArray().put(JSONObject().put("delta", JSONObject().put("content", "Szia!"))),
+        )
+        assertEquals("Szia!" to false, JevDraft.extractStreamDelta(oaChunk, APIKind.OPENAI))
+
+        val oaReason = JSONObject().put(
+            "choices",
+            JSONArray().put(JSONObject().put("delta", JSONObject().put("reasoning_content", "thinking..."))),
+        )
+        assertEquals("" to true, JevDraft.extractStreamDelta(oaReason, APIKind.OPENAI))
+
+        val antChunk = JSONObject()
+            .put("type", "content_block_delta")
+            .put("delta", JSONObject().put("type", "text_delta").put("text", "Hello"))
+        assertEquals("Hello" to false, JevDraft.extractStreamDelta(antChunk, APIKind.ANTHROPIC))
+    }
+
+    @Test
     fun chatURL_handlesAllVariants() {
         assertEquals(
             "https://api.openai.com/v1/chat/completions",
@@ -212,43 +315,47 @@ class DualReplyCoreTest {
     }
 
     @Test
-    fun promptBuilders_trilingualHungarianAndPreviewFlags() {
-        val cfgPreviewOn = JevConfig(userProfile = "在布达佩斯工作", showChinesePreview = true)
-        val promptHu = buildDualReplyPrompt(
+    fun promptBuilders_streamAndTranslateAndPreviewFlags() {
+        val cfg = JevConfig(userProfile = "在布达佩斯工作")
+        val streamPrompt = buildStreamDualReplyPrompt(
             incomingMessage = "Mikor ér rá egyeztetni?",
             userDraftHint = "明天下午三点",
             style = ReplyStyle.FORMAL,
             intent = ReplyIntent.AGREE,
             language = ReplyLanguage.HU,
-            cfg = cfgPreviewOn,
+            cfg = cfg,
         )
-        assertTrue(promptHu.contains("Mikor ér rá egyeztetni?"))
-        assertTrue(promptHu.contains("明天下午三点"))
-        assertTrue(promptHu.contains("Hungarian"))
-        assertTrue(promptHu.contains("magázódás"))
-        assertTrue(promptHu.contains("\"incoming_zh\""))
-        assertTrue(promptHu.contains("\"brief_zh\""))
+        assertTrue(streamPrompt.contains("Mikor ér rá egyeztetni?"))
+        assertTrue(streamPrompt.contains("明天下午三点"))
+        assertTrue(streamPrompt.contains(STREAM_BRIEF_MARKER))
+        assertTrue(streamPrompt.contains(STREAM_FULL_MARKER))
 
-        val cfgPreviewOff = cfgPreviewOn.copy(showChinesePreview = false)
-        val promptNoPreview = buildDualReplyPrompt(
+        val transPrompt = buildTranslateToZhPrompt("Holnap délután 3 órakor jó?")
+        assertTrue(transPrompt.contains("Holnap délután 3 órakor jó?"))
+        assertTrue(transPrompt.contains("简体中文"))
+
+        val cfgPreviewOn = cfg.copy(showChinesePreview = true)
+        val jsonPrompt = buildDualReplyPrompt(
             incomingMessage = "Mikor ér rá?",
             userDraftHint = null,
             style = ReplyStyle.NATURAL,
             intent = ReplyIntent.AUTO,
             language = ReplyLanguage.HU,
-            cfg = cfgPreviewOff,
-        )
-        assertFalse(promptNoPreview.contains("\"brief_zh\""))
-        assertTrue(promptNoPreview.contains("{\"brief\": \"...\", \"comprehensive\": \"...\"}"))
-
-        val refineHuPrompt = buildRefinePrompt(
-            originalIncoming = "Szia, mikor találkozunk?",
-            currentDraft = "Holnap 3-kor jó?",
-            action = RefineAction.TO_HU,
             cfg = cfgPreviewOn,
         )
-        assertTrue(refineHuPrompt.contains(RefineAction.TO_HU.label))
-        assertTrue(refineHuPrompt.contains("Hungarian"))
-        assertTrue(refineHuPrompt.contains("{\"text\": \"...\", \"zh\": \"...\"}"))
+        assertTrue(jsonPrompt.contains("\"incoming_zh\""))
+        assertTrue(jsonPrompt.contains("\"brief_zh\""))
+
+        // v1.1.0 -> v1.2.0 升级迁移：旧 JSON 无 fastMode 字段时，自动迁移为 showChinesePreview=false
+        val v11Json = JSONObject().put("genKey", "AIzaTest").put("showChinesePreview", true)
+        val migrated = JevConfig.fromJson(v11Json)
+        assertEquals("AIzaTest", migrated.genKey)
+        assertFalse(migrated.showChinesePreview)
+        assertTrue(migrated.fastMode)
+        assertTrue(migrated.autoGenerateOnNewClipboard)
+
+        // v1.2.0 保存后再读回，保留用户的 showChinesePreview 选择
+        val roundTrip = JevConfig.fromJson(cfgPreviewOn.toJson())
+        assertTrue(roundTrip.showChinesePreview)
     }
 }
