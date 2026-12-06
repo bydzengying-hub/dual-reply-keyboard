@@ -123,3 +123,48 @@ class IntentHintState {
         return draft
     }
 }
+
+sealed class AutoTriggerDecision {
+    data object None : AutoTriggerDecision()
+    data class InputFieldOnly(val fieldText: String) : AutoTriggerDecision()
+    data class ClipboardWithHint(val clipboard: String, val hint: String?) : AutoTriggerDecision()
+}
+
+/**
+ * 切出键盘时决定是否自动生成以及生成来源的纯函数规则：
+ *   1. 输入框有未处理过的新文字、且剪贴板也刚复制了新消息 → 合并为「对方新消息 + 你的要点」；
+ *   2. 输入框有未处理过的新文字、且剪贴板为空或只是之前旧内容 → 直接以输入框文字为要点生成（防止旧剪贴板串台）；
+ *   3. 仅剪贴板有新消息 → 按对方新消息生成（沿用已有显式要点或自动清空旧要点）；
+ *   4. 输入框是刚填入的正文或已自动触发过的同一段内容 → 不重复请求，节省额度。
+ */
+object AutoTriggerPlanner {
+    fun decide(
+        fieldText: String,
+        clipboard: String,
+        lastInsertedText: String?,
+        lastAutoTriggeredField: String?,
+        lastAutoTriggeredClipboard: String?,
+        explicitHint: String?,
+        autoGenerateEnabled: Boolean,
+        maxLength: Int = 3000,
+    ): AutoTriggerDecision {
+        if (!autoGenerateEnabled) return AutoTriggerDecision.None
+
+        val f = fieldText.trim()
+        val c = clipboard.trim()
+        val ins = lastInsertedText?.trim()
+        val prevF = lastAutoTriggeredField?.trim()
+        val prevC = lastAutoTriggeredClipboard?.trim()
+
+        val hasNewField = f.isNotEmpty() && f.length <= maxLength && f != ins && f != prevF
+        val hasNewClip = c.isNotEmpty() && c.length <= maxLength && c != ins && c != prevC
+        val cleanExplicit = explicitHint?.trim()?.takeIf { it.isNotEmpty() }
+
+        return when {
+            hasNewField && hasNewClip -> AutoTriggerDecision.ClipboardWithHint(c, cleanExplicit ?: f)
+            hasNewField && !hasNewClip -> AutoTriggerDecision.InputFieldOnly(f)
+            !hasNewField && hasNewClip -> AutoTriggerDecision.ClipboardWithHint(c, cleanExplicit)
+            else -> AutoTriggerDecision.None
+        }
+    }
+}

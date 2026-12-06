@@ -1,6 +1,7 @@
 package com.jev.simple.ime
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -30,6 +32,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.jev.simple.R
+import com.jev.simple.core.AutoTriggerDecision
+import com.jev.simple.core.AutoTriggerPlanner
+import com.jev.simple.core.BackspaceAccel
 import com.jev.simple.core.DualReplyResult
 import com.jev.simple.core.GenerationSource
 import com.jev.simple.core.ImeStatus
@@ -54,13 +59,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 双版回信键盘 v1.3.2：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
+ * 双版回信键盘 v1.4.0：适用于 WhatsApp、Viber、微信、短信等全部聊天 App。
  *
  * 核心体验：
- *   1. 切出键盘检测到新复制消息自动 SSE 流式生成，~1 秒先弹出「⚡ 简略版」，随后补齐「📄 全面版」。
- *   2. 简略版正上方固定「意图要点输入框」：点输入框弹出轻量悬浮窗调常规键盘打字，要点与后台生成由进程级 HintBridge 托管，切回后自动显示已填要点与新生成回复并保持回信键盘展开；或点 🎤 直接语音说要点。
- *   3. 默认生成纯净外语/中文正文，卡片旁提供一键「查中文」与「译对方」按需核对；填入永远只插纯净正文。
- *   4. 结果页内直接支持切换「意图 / 语气 / 语言（同对方·中文·EN·HU）」重生成，无需返回。
+ *   1. 输入框有文字即自动作为要点直接生成推荐回复（不依赖先复制对方消息）；同时复制了新消息时自动合并作答。
+ *   2. 顶栏 ⌫ 删除键支持短按单删与长按高速加速连删（按词/按块快速清空）。
+ *   3. 简略版正上方固定「意图要点输入框」：点输入框弹出轻量悬浮窗调常规键盘打字，要点与后台生成由进程级 HintBridge 托管；或点 🎤 直接语音说要点。
+ *   4. 填入时自动整段替换输入框原草稿，结果页支持「结合剪贴板」按需引用剪贴板内容，填入永远只插纯净正文。
  */
 class JevImeService : InputMethodService() {
 
@@ -95,6 +100,22 @@ class JevImeService : InputMethodService() {
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceListening: Boolean = false
     private var voicePartialText: String = ""
+
+    private val backspaceHandler = Handler(Looper.getMainLooper())
+    private var backspaceTick: Int = 0
+    private var isBackspaceHeld: Boolean = false
+    private val backspaceRepeatRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (!isBackspaceHeld) return
+            backspaceTick += 1
+            val hasMore = performSmartBackspace(backspaceTick)
+            if (hasMore && isBackspaceHeld) {
+                backspaceHandler.postDelayed(this, BackspaceAccel.intervalMs(backspaceTick))
+            } else {
+                stopBackspaceRepeat()
+            }
+        }
+    }
 
     private val bridgeListener: (Long, DualReplyResult) -> Unit = { seq, res ->
         handleBridgeBgResult(seq, res)
@@ -159,6 +180,8 @@ class JevImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         JevStore.init(this)
+        lastInsertedText = HintBridge.lastInsertedText
+        lastAutoTriggeredClipboard = HintBridge.lastAutoTriggeredClipboard
         HintBridge.imeResultListener = bridgeListener
         syncFromHintBridgeIfNeeded()
     }
@@ -222,8 +245,9 @@ class JevImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         JevStore.saveImeStatus(ImeStatus(System.currentTimeMillis()))
-        if (!restarting) {
-            lastInsertedText = null
+        lastInsertedText = HintBridge.lastInsertedText
+        if (lastAutoTriggeredClipboard == null) {
+            lastAutoTriggeredClipboard = HintBridge.lastAutoTriggeredClipboard
         }
 
         syncFromHintBridgeIfNeeded()
@@ -244,7 +268,7 @@ class JevImeService : InputMethodService() {
             return
         }
 
-        // 3) 悬浮窗仍在前台时不触发剪贴板自动生成
+        // 3) 悬浮窗仍在前台时不触发剪贴板或输入框自动生成
         if (info?.packageName == packageName && HintBridge.isHintActivityVisible) {
             return
         }
@@ -265,25 +289,44 @@ class JevImeService : InputMethodService() {
             HintBridge.updatePersistedHint(this, null)
         }
 
+        val sensitive = isSensitiveField(info)
+        val fieldText = if (sensitive) "" else readInputFieldText()
         val returningFromHint = System.currentTimeMillis() <= pendingShowSelfUntilMs
         val cfg = JevStore.loadConfig()
         if (!returningFromHint &&
-            cfg.autoGenerateOnNewClipboard &&
+            !sensitive &&
             JevPipeline(cfg).isConfigured &&
-            !isSensitiveField(info) &&
             mode != Mode.LOADING &&
             currentResult?.streaming != true
         ) {
-            if (clip.isNotEmpty() &&
-                clip.length <= 3000 &&
-                clip != lastAutoTriggeredClipboard &&
-                clip != lastInsertedText
-            ) {
-                lastAutoTriggeredClipboard = clip
-                val fieldText = readInputFieldText()
-                val hint = hintState.resolveEffectiveHint(fieldText, lastInsertedText)
-                runClipboardGeneration(clip, hint)
-                return
+            val decision = AutoTriggerPlanner.decide(
+                fieldText = fieldText,
+                clipboard = clip,
+                lastInsertedText = lastInsertedText ?: HintBridge.lastInsertedText,
+                lastAutoTriggeredField = HintBridge.lastAutoTriggeredField,
+                lastAutoTriggeredClipboard = lastAutoTriggeredClipboard ?: HintBridge.lastAutoTriggeredClipboard,
+                explicitHint = hintState.hint,
+                autoGenerateEnabled = cfg.autoGenerateOnNewClipboard,
+            )
+            when (decision) {
+                is AutoTriggerDecision.ClipboardWithHint -> {
+                    lastAutoTriggeredClipboard = decision.clipboard
+                    HintBridge.lastAutoTriggeredClipboard = decision.clipboard
+                    val fTrim = fieldText.trim()
+                    if (decision.hint != null && fTrim.isNotEmpty() && decision.hint == fTrim) {
+                        HintBridge.lastAutoTriggeredField = fTrim
+                        hintState.setHint(fTrim, decision.clipboard)
+                    }
+                    runClipboardGeneration(decision.clipboard, decision.hint)
+                    return
+                }
+                is AutoTriggerDecision.InputFieldOnly -> {
+                    HintBridge.lastAutoTriggeredField = decision.fieldText
+                    hintState.setHint(decision.fieldText, "")
+                    runPolishGeneration(decision.fieldText, null)
+                    return
+                }
+                AutoTriggerDecision.None -> Unit
             }
         }
 
@@ -304,11 +347,13 @@ class JevImeService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        stopBackspaceRepeat()
         stopVoiceListening(cancelRecognizer = true)
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
+        stopBackspaceRepeat()
         if (HintBridge.imeResultListener === bridgeListener) {
             HintBridge.imeResultListener = null
         }
@@ -386,7 +431,8 @@ class JevImeService : InputMethodService() {
         val backspace = Ui.button(this, "⌫", false, 13f).apply {
             setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4),
                 Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4))
-            setOnClickListener { backspace() }
+            setOnClickListener { }
+            setupBackspaceTouchListener(this)
         }
         val settingsBtn = Ui.button(this, "⚙", false, 13f).apply {
             setPadding(Ui.dp(this@JevImeService, 10), Ui.dp(this@JevImeService, 4),
@@ -408,6 +454,43 @@ class JevImeService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupBackspaceTouchListener(btn: TextView) {
+        btn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.alpha = 0.65f
+                    stopBackspaceRepeat()
+                    isBackspaceHeld = true
+                    backspaceTick = 0
+                    val hasMore = performSmartBackspace(0)
+                    if (hasMore) {
+                        backspaceHandler.postDelayed(backspaceRepeatRunnable, BackspaceAccel.INITIAL_DELAY_MS)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.alpha = 1.0f
+                    stopBackspaceRepeat()
+                    v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.alpha = 1.0f
+                    stopBackspaceRepeat()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun stopBackspaceRepeat() {
+        isBackspaceHeld = false
+        backspaceTick = 0
+        backspaceHandler.removeCallbacks(backspaceRepeatRunnable)
     }
 
     private fun updateTopBarDot() {
@@ -982,6 +1065,29 @@ class JevImeService : InputMethodService() {
         val metaLabel = Ui.label(this, formatResultMeta(res, quoted), 11f, R.color.text_secondary, lines = 1)
         resultMetaLabel = metaLabel
 
+        val combineClipBtn = if (res.source == GenerationSource.USER_DRAFT && readClipboardText().isNotEmpty()) {
+            Ui.button(this, "结合剪贴板", false, 11f).apply {
+                setPadding(Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3),
+                    Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3))
+                setOnClickListener {
+                    val clip = readClipboardText()
+                    if (clip.isEmpty()) {
+                        flash("剪贴板为空，当前按输入框要点继续", R.color.text_secondary)
+                        return@setOnClickListener
+                    }
+                    val note = hintState.hint.ifEmpty { lastPolishReq }.trim()
+                    if (note.isNotEmpty()) {
+                        hintState.setHint(note, clip)
+                    }
+                    lastAutoTriggeredClipboard = clip
+                    HintBridge.lastAutoTriggeredClipboard = clip
+                    runClipboardGeneration(clip, note.ifEmpty { null })
+                }
+            }
+        } else {
+            null
+        }
+
         val translateSrcBtn = Ui.button(this, "译对方", false, 11f).apply {
             setPadding(Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3),
                 Ui.dp(this@JevImeService, 7), Ui.dp(this@JevImeService, 3))
@@ -1009,6 +1115,10 @@ class JevImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(metaLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (combineClipBtn != null) {
+                addView(Ui.space(this@JevImeService, 4, horizontal = true))
+                addView(combineClipBtn)
+            }
             if (res.source != GenerationSource.USER_DRAFT) {
                 addView(Ui.space(this@JevImeService, 4, horizontal = true))
                 addView(translateSrcBtn)
@@ -1087,12 +1197,18 @@ class JevImeService : InputMethodService() {
         return out
     }
 
-    private fun formatResultMeta(res: DualReplyResult, quoted: String): String =
-        if (res.streaming) {
-            "「${quoted}」 · 流式生成中 %.1fs".format(res.elapsedSec)
+    private fun formatResultMeta(res: DualReplyResult, quoted: String): String {
+        val prefix = if (res.source == GenerationSource.USER_DRAFT) {
+            "输入框要点：「${quoted}」"
         } else {
-            "「${quoted}」 · %.1fs".format(res.elapsedSec)
+            "「${quoted}」"
         }
+        return if (res.streaming) {
+            "$prefix · 流式生成中 %.1fs".format(res.elapsedSec)
+        } else {
+            "$prefix · %.1fs".format(res.elapsedSec)
+        }
+    }
 
     private fun buildDraftCard(isBrief: Boolean): LinearLayout {
         val card = Ui.card(this)
@@ -1755,21 +1871,50 @@ class JevImeService : InputMethodService() {
 
     private fun generateFromClipboard() {
         val clip = readClipboardText()
-        if (clip.isEmpty()) {
-            errorText = "剪贴板是空的。请先在 WhatsApp / Viber / 微信 / 短信里长按对方消息点「复制」，再回来点生成。"
-            lastAction = LastAction.CLIPBOARD
-            lastClipboardReq = ""
-            setMode(Mode.ERROR)
+        val fieldText = readInputFieldText()
+        val insertedTrimmed = (lastInsertedText ?: HintBridge.lastInsertedText)?.trim()
+        val usableField = fieldText.takeIf { it.isNotEmpty() && it != insertedTrimmed }.orEmpty()
+        val prevClip = lastAutoTriggeredClipboard ?: HintBridge.lastAutoTriggeredClipboard
+
+        if (usableField.isNotEmpty()) {
+            val clipIsFresh = clip.isNotEmpty() && clip != prevClip && clip != insertedTrimmed
+            if (clipIsFresh) {
+                lastAutoTriggeredClipboard = clip
+                HintBridge.lastAutoTriggeredClipboard = clip
+                HintBridge.lastAutoTriggeredField = usableField
+                val hint = hintState.hint.ifEmpty { usableField }
+                hintState.setHint(hint, clip)
+                runClipboardGeneration(clip, hint)
+            } else {
+                HintBridge.lastAutoTriggeredField = usableField
+                hintState.setHint(usableField, "")
+                runPolishGeneration(usableField, null)
+            }
             return
         }
+
+        if (clip.isEmpty()) {
+            val explicitHint = hintState.hint.trim()
+            if (explicitHint.isNotEmpty()) {
+                HintBridge.lastAutoTriggeredField = explicitHint
+                runPolishGeneration(explicitHint, null)
+            } else {
+                errorText = "剪贴板和输入框都是空的：可在聊天框直接写要点，或复制对方消息后再点生成。"
+                lastAction = LastAction.CLIPBOARD
+                lastClipboardReq = ""
+                setMode(Mode.ERROR)
+            }
+            return
+        }
+
         if (hintState.onClipboardObserved(clip)) {
             lastUserHintReq = null
             HintBridge.updatePersistedHint(this, null)
             updateIntentHintBarInPlace()
         }
         lastAutoTriggeredClipboard = clip
-        val fieldText = readInputFieldText()
-        val hint = hintState.resolveEffectiveHint(fieldText, lastInsertedText)
+        HintBridge.lastAutoTriggeredClipboard = clip
+        val hint = hintState.resolveEffectiveHint(null, insertedTrimmed)
         runClipboardGeneration(clip, hint)
     }
 
@@ -1779,6 +1924,7 @@ class JevImeService : InputMethodService() {
         lastAction = LastAction.CLIPBOARD
         lastClipboardReq = clip
         lastAutoTriggeredClipboard = clip
+        HintBridge.lastAutoTriggeredClipboard = clip
         lastUserHintReq = hint
         HintBridge.recordLocalSession(this, buildCurrentHintSession())
 
@@ -2111,11 +2257,18 @@ class JevImeService : InputMethodService() {
         val before = ic.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
         val after = ic.getTextAfterCursor(4000, 0)?.toString().orEmpty()
         val fullField = before + after
+        val trimmedField = fullField.trim()
+        val bridgeInserted = HintBridge.lastInsertedText
 
         val shouldReplaceExisting = fullField.isNotEmpty() && (
             (lastInsertedText != null && fullField == lastInsertedText) ||
+                (bridgeInserted != null && fullField == bridgeInserted) ||
                 (currentResult?.source == GenerationSource.USER_DRAFT &&
-                    fullField.trim() == currentResult?.sourceText?.trim())
+                    trimmedField == currentResult?.sourceText?.trim()) ||
+                (!currentResult?.userHint.isNullOrBlank() &&
+                    trimmedField == currentResult?.userHint?.trim()) ||
+                (!HintBridge.lastAutoTriggeredField.isNullOrBlank() &&
+                    trimmedField == HintBridge.lastAutoTriggeredField?.trim())
             )
 
         ic.beginBatchEdit()
@@ -2128,6 +2281,7 @@ class JevImeService : InputMethodService() {
             ic.endBatchEdit()
         }
         lastInsertedText = newText
+        HintBridge.lastInsertedText = newText
     }
 
     private fun clearInputField() {
@@ -2145,6 +2299,8 @@ class JevImeService : InputMethodService() {
             ic.endBatchEdit()
         }
         lastInsertedText = null
+        HintBridge.lastInsertedText = null
+        HintBridge.lastAutoTriggeredField = null
         flash("已清空输入框", R.color.text_secondary)
     }
 
@@ -2165,6 +2321,8 @@ class JevImeService : InputMethodService() {
             val after = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
             if (after.length < before.length) {
                 lastInsertedText = null
+                HintBridge.lastInsertedText = null
+                HintBridge.lastAutoTriggeredField = null
                 flash("已发送 ✓", R.color.risk_low)
             } else {
                 flash("该应用不支持键盘直接发送，请点聊天框右侧的发送按钮", R.color.warn)
@@ -2200,8 +2358,29 @@ class JevImeService : InputMethodService() {
         }
     }
 
-    private fun backspace() {
-        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+    private fun performSmartBackspace(tick: Int): Boolean {
+        val ic = currentInputConnection
+        if (ic == null) {
+            if (tick == 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            return false
+        }
+
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+            return true
+        }
+
+        val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+        if (before.isEmpty()) {
+            if (tick == 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            return false
+        }
+
+        val count = BackspaceAccel.computeDeleteCount(before, tick)
+        if (count <= 0) return false
+        ic.deleteSurroundingText(count, 0)
+        return before.length > count
     }
 
     private fun openSettings() {

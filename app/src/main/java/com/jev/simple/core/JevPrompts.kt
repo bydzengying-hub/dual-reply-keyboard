@@ -57,6 +57,9 @@ $STREAM_FULL_MARKER
 （$compRule）"""
 }
 
+private const val POLISH_AUTO_LANGUAGE_RULE =
+    "默认使用与草稿相同的语言；若草稿中明确指定了某种目标语言（如英文/匈牙利语/中文），则按指定语言输出。"
+
 fun buildStreamPolishPrompt(
     userDraft: String,
     style: ReplyStyle,
@@ -64,18 +67,20 @@ fun buildStreamPolishPrompt(
     cfg: JevConfig,
     userDraftHint: String? = null,
 ): String {
+    val cleanDraft = userDraft.trim()
     val profileBlock = cfg.userProfile.trim().let {
         if (it.isNotEmpty()) "我的背景：$it\n" else ""
     }
-    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() }?.let {
+    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() && it != cleanDraft }?.let {
         "额外修改要求：「$it」\n"
     } ?: ""
+    val langRule = if (language == ReplyLanguage.AUTO) POLISH_AUTO_LANGUAGE_RULE else language.promptRule
     val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
     val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
 
     return """手机聊天草稿润色助手（支持中/英/匈三语）。保留原意改写下面这段草稿：
-「${userDraft.trim()}」
-${hintBlock}${profileBlock}语言：${language.promptRule}
+「$cleanDraft」
+${hintBlock}${profileBlock}语言：$langRule
 语气：${style.label}（${style.promptRule}）
 
 严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：
@@ -146,12 +151,14 @@ fun buildPolishDraftPrompt(
     cfg: JevConfig,
     userDraftHint: String? = null,
 ): String {
+    val cleanDraft = userDraft.trim()
     val profileBlock = cfg.userProfile.trim().let {
         if (it.isNotEmpty()) "\n我的身份/个人背景与习惯：\n$it\n" else ""
     }
-    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() }?.let {
+    val hintBlock = userDraftHint?.trim()?.takeIf { it.isNotEmpty() && it != cleanDraft }?.let {
         "\n额外修改要求（务必满足）：\n「$it」\n"
     } ?: ""
+    val langRule = if (language == ReplyLanguage.AUTO) POLISH_AUTO_LANGUAGE_RULE else language.promptRule
     val briefRule = cfg.briefGuidance.trim().ifEmpty { DEFAULT_BRIEF_GUIDANCE }
     val compRule = cfg.comprehensiveGuidance.trim().ifEmpty { DEFAULT_COMPREHENSIVE_GUIDANCE }
 
@@ -167,10 +174,10 @@ fun buildPolishDraftPrompt(
 
     return """你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复润色与改写助手，适用于 WhatsApp、Viber、微信、短信（Messages）等聊天场景。
 下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】和【全面版】两版更好发出去的文稿：
-「${userDraft.trim()}」
+「$cleanDraft」
 $hintBlock$profileBlock
 请遵守以下要求：
-- 语言要求：${language.promptRule}
+- 语言要求：$langRule
 - 语气风格：${style.label} —— ${style.promptRule}
 - 简略版要求（brief）：在保留核心意思的前提下更精炼自然 —— $briefRule
 - 全面版要求（comprehensive）：在保留原意的基础上补充完整、润色得体 —— $compRule

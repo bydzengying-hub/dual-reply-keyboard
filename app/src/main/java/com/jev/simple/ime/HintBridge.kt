@@ -56,6 +56,15 @@ object HintBridge {
     var latestBgSessionSeq: Long = 0L
         private set
 
+    @Volatile
+    var lastInsertedText: String? = null
+
+    @Volatile
+    var lastAutoTriggeredField: String? = null
+
+    @Volatile
+    var lastAutoTriggeredClipboard: String? = null
+
     private var switchToRegularAtMs: Long = 0L
     private var startVoiceAfterPermAtMs: Long = 0L
     private var waitingReturnToIme: Boolean = false

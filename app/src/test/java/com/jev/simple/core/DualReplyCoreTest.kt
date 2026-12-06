@@ -500,4 +500,159 @@ class DualReplyCoreTest {
         assertFalse(polishState.onClipboardObserved("Some random clipboard text"))
         assertEquals("语气客气一点", polishState.hint)
     }
+
+    @Test
+    fun autoTriggerPlanner_coversAllFourCombinations() {
+        // 1a) 仅输入框有文字 + 剪贴板为空 → 直接以输入框文字生成
+        assertEquals(
+            AutoTriggerDecision.InputFieldOnly("周四没空，改周五下午3点"),
+            AutoTriggerPlanner.decide(
+                fieldText = "  周四没空，改周五下午3点  ",
+                clipboard = "",
+                lastInsertedText = null,
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = null,
+                explicitHint = null,
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 1b) 仅输入框有新文字 + 剪贴板是旧内容 → 不受旧剪贴板串台，直接以输入框文字生成
+        assertEquals(
+            AutoTriggerDecision.InputFieldOnly("明天再联系"),
+            AutoTriggerPlanner.decide(
+                fieldText = "明天再联系",
+                clipboard = "old message from 20 mins ago",
+                lastInsertedText = null,
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = "old message from 20 mins ago",
+                explicitHint = "以前留下的旧要点",
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 2) 新剪贴板消息 + 新输入框文字 → 合并为对方新消息 + 你的要点
+        assertEquals(
+            AutoTriggerDecision.ClipboardWithHint("Are you free tomorrow?", "下午3点有空"),
+            AutoTriggerPlanner.decide(
+                fieldText = "下午3点有空",
+                clipboard = "Are you free tomorrow?",
+                lastInsertedText = null,
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = "older clip",
+                explicitHint = null,
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 3) 仅新剪贴板消息 + 输入框为空 → 基于新剪贴板生成（沿用已有显式要点）
+        assertEquals(
+            AutoTriggerDecision.ClipboardWithHint("New incoming msg", "保持委婉"),
+            AutoTriggerPlanner.decide(
+                fieldText = "",
+                clipboard = "New incoming msg",
+                lastInsertedText = null,
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = null,
+                explicitHint = "保持委婉",
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 4a) 输入框与剪贴板均等于刚填入的正文 → 不重复触发
+        assertEquals(
+            AutoTriggerDecision.None,
+            AutoTriggerPlanner.decide(
+                fieldText = "Sure, Friday at 3 PM works!",
+                clipboard = "Sure, Friday at 3 PM works!",
+                lastInsertedText = "Sure, Friday at 3 PM works!",
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = null,
+                explicitHint = null,
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 4b) 已自动触发过的同一段输入框文字 + 同剪贴板 → 不重复触发
+        assertEquals(
+            AutoTriggerDecision.None,
+            AutoTriggerPlanner.decide(
+                fieldText = "周四没空",
+                clipboard = "old clip",
+                lastInsertedText = null,
+                lastAutoTriggeredField = "周四没空",
+                lastAutoTriggeredClipboard = "old clip",
+                explicitHint = "周四没空",
+                autoGenerateEnabled = true,
+            ),
+        )
+
+        // 4c) 自动生成开关关闭 → None
+        assertEquals(
+            AutoTriggerDecision.None,
+            AutoTriggerPlanner.decide(
+                fieldText = "周四没空",
+                clipboard = "New message",
+                lastInsertedText = null,
+                lastAutoTriggeredField = null,
+                lastAutoTriggeredClipboard = null,
+                explicitHint = null,
+                autoGenerateEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun backspaceAccel_normalEmojiAndFastWordDelete() {
+        assertEquals(0, BackspaceAccel.computeDeleteCount("", tick = 0))
+        assertEquals(BackspaceAccel.NORMAL_INTERVAL_MS, BackspaceAccel.intervalMs(0))
+        assertEquals(BackspaceAccel.NORMAL_INTERVAL_MS, BackspaceAccel.intervalMs(13))
+        assertEquals(BackspaceAccel.FAST_INTERVAL_MS, BackspaceAccel.intervalMs(14))
+
+        // 短按 / 前期连删：常规字符删 1，emoji UTF-16 代理对完整删 2
+        assertEquals(1, BackspaceAccel.computeDeleteCount("hello", tick = 0))
+        assertEquals(2, BackspaceAccel.computeDeleteCount("hi😊", tick = 0))
+        assertEquals(2, BackspaceAccel.computeDeleteCount("hi😊", tick = 10))
+
+        // 加速后（tick >= 14）：有词界时按词界删除、包含尾随空格；超长无词界按 3 char 快删
+        assertEquals(5, BackspaceAccel.computeDeleteCount("hello world", tick = 14)) // 命中空格后删 "world"
+        assertEquals(6, BackspaceAccel.computeDeleteCount("hello world ", tick = 15)) // 越过尾随空格后删 "world "
+        assertEquals(3, BackspaceAccel.computeDeleteCount("superlongword", tick = 16)) // 无词界按 3 字快删
+
+        // 加速后：中文无空格标点退回 3 字，有标点词界按词界删，代理对不断裂
+        assertEquals(3, BackspaceAccel.computeDeleteCount("今天下午三点开会", tick = 14))
+        assertEquals(4, BackspaceAccel.computeDeleteCount("明天见，周四开会", tick = 14)) // 命中中文逗号后删 "周四开会"
+        assertEquals(1, BackspaceAccel.computeDeleteCount("今天见。", tick = 14))
+        assertEquals(2, BackspaceAccel.computeDeleteCount("hi 😊", tick = 15)) // 命中空格后完整删 "😊"
+        assertEquals(3, BackspaceAccel.computeDeleteCount("abc😊", tick = 15)) // 删 "c😊" (1 + 2 = 3 char)
+        // 精准检验切点落在代理对中间："x😊yz" (len=5: 0='x',1=high,2=low,3='y',4='z')，删 3 会落在 index=2 (low surrogate) → 自动扩到 4 完整删 "😊yz"
+        assertEquals(4, BackspaceAccel.computeDeleteCount("x😊yz", tick = 15))
+    }
+
+    @Test
+    fun polishPrompt_autoLanguageAndDeduplicatesIdenticalHint() {
+        val cfg = JevConfig()
+        val streamAuto = buildStreamPolishPrompt(
+            userDraft = "周四没空，改周五下午3点",
+            style = ReplyStyle.NATURAL,
+            language = ReplyLanguage.AUTO,
+            cfg = cfg,
+            userDraftHint = "周四没空，改周五下午3点",
+        )
+        assertTrue(streamAuto.contains("周四没空，改周五下午3点"))
+        assertTrue(streamAuto.contains("若草稿中明确指定了某种目标语言"))
+        assertFalse(streamAuto.contains("严格使用与对方来信相同的语言"))
+        assertFalse(streamAuto.contains("额外修改要求"))
+
+        val jsonWithDifferentHint = buildPolishDraftPrompt(
+            userDraft = "周四没空",
+            style = ReplyStyle.FORMAL,
+            language = ReplyLanguage.AUTO,
+            cfg = cfg,
+            userDraftHint = "请语气客气点并用英文输出",
+        )
+        assertTrue(jsonWithDifferentHint.contains("请语气客气点并用英文输出"))
+        assertTrue(jsonWithDifferentHint.contains("额外修改要求"))
+        assertTrue(jsonWithDifferentHint.contains("若草稿中明确指定了某种目标语言"))
+    }
 }

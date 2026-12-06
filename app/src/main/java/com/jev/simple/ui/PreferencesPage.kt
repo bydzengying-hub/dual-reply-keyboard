@@ -54,7 +54,7 @@ object PreferencesPage {
                 addView(
                     Ui.label(
                         ctx,
-                        "切出键盘检测到新复制消息自动生成",
+                        "切出键盘检测到新消息或输入框文字自动生成",
                         13f,
                         R.color.text_primary,
                         bold = true,
@@ -72,7 +72,7 @@ object PreferencesPage {
         autoGenCard.addView(
             Ui.label(
                 ctx,
-                "开启后，你在聊天里复制新消息并切换到「双版回信键盘」时会自动起跑流式生成（同条消息不重复触发，密码框不触发）。",
+                "开启后，切出「双版回信键盘」时无论是复制了新对方消息，还是直接在聊天框写了要点文字，都会立即自动流式生成回复（已填入的正文与密码框绝不触发）。",
                 11f,
                 R.color.text_secondary,
             ),
