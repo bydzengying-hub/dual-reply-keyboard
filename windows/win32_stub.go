@@ -95,16 +95,24 @@ func (s *stubBridge) ApplyTopmost(pinned bool) error {
 }
 
 func (s *stubBridge) UpdateHotkey(spec string) (string, error) {
+	parsed, err := ParseHotkey(spec)
+	if err != nil {
+		return s.ActiveHotkey(), err
+	}
 	s.mu.Lock()
-	s.activeHK = spec
+	s.activeHK = parsed.Canonical
 	s.mu.Unlock()
-	return spec, nil
+	return parsed.Canonical, nil
 }
 
 func (s *stubBridge) ActiveHotkey() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.activeHK
+}
+
+func (s *stubBridge) HotkeyWarning() string {
+	return ""
 }
 
 func (s *stubBridge) GetAutoStart() bool {

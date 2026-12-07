@@ -250,7 +250,11 @@ test("normalizeConfig keeps compatibility with Android JevConfig JSON and Window
     fastMode: false,
     showChinesePreview: true,
     directInsertMode: true,
-    hideAfterInsert: true
+    hideAfterInsert: true,
+    hotkey: "Ctrl + Alt + Spacebar",
+    shortcutGrabDraft: "ctrl+shift+g",
+    shortcutBrief: "F7",
+    shortcutFull: "none"
   });
   assert.equal(c.genKind, "anthropic");
   assert.equal(c.defaultStyle, "warm");
@@ -259,10 +263,38 @@ test("normalizeConfig keeps compatibility with Android JevConfig JSON and Window
   assert.equal(c.showChinesePreview, true);
   assert.equal(c.directInsertMode, true);
   assert.equal(c.hideAfterInsert, true);
-  assert.equal(c.hotkey, "alt+q");
+  assert.equal(c.hotkey, "ctrl+alt+space");
+  assert.equal(c.shortcutGrabDraft, "ctrl+shift+g");
+  assert.equal(c.shortcutBrief, "f7");
+  assert.equal(c.shortcutFull, "none");
   assert.equal(c.alwaysOnTop, true);
 
   const def = core.normalizeConfig({});
   assert.equal(def.directInsertMode, false);
   assert.equal(def.hideAfterInsert, false);
+  assert.equal(def.hotkey, "alt+q");
+  assert.equal(def.shortcutGrabDraft, "alt+g");
+  assert.equal(def.shortcutBrief, "alt+1");
+  assert.equal(def.shortcutFull, "alt+2");
+});
+
+test("hotkey normalization, formatting, event recording, and matching work accurately", () => {
+  assert.equal(core.normalizeHotkeySpec("Shift + Control + Spacebar", "alt+q"), "ctrl+shift+space");
+  assert.equal(core.normalizeHotkeySpec("ctrl+c", "alt+q"), "alt+q");
+  assert.equal(core.normalizeHotkeySpec("a", "alt+q"), "alt+q");
+  assert.equal(core.normalizeHotkeySpec("f9", "alt+q"), "f9");
+  assert.equal(core.formatHotkeyLabel("ctrl+alt+space"), "Ctrl+Alt+Space");
+  assert.equal(core.formatHotkeyLabel("none"), "已关闭");
+
+  assert.equal(core.eventToHotkeySpec({ code: "ControlLeft", key: "Control", ctrlKey: true }), null);
+
+  const rec = plain(core.eventToHotkeySpec({ code: "KeyW", key: "w", altKey: true, ctrlKey: true }));
+  assert.deepStrictEqual(rec, { ok: true, spec: "ctrl+alt+w", disabled: false });
+
+  const bad = plain(core.eventToHotkeySpec({ code: "KeyC", key: "c", ctrlKey: true }));
+  assert.equal(bad.ok, false);
+
+  assert.equal(core.matchHotkeyEvent({ code: "Digit1", key: "1", altKey: true }, "alt+1"), true);
+  assert.equal(core.matchHotkeyEvent({ code: "Digit2", key: "2", altKey: true }, "alt+1"), false);
+  assert.equal(core.matchHotkeyEvent({ code: "F9", key: "F9" }, "none"), false);
 });

@@ -109,6 +109,7 @@ const (
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
 	nimAdd     = 0x00000000
+	nimModify  = 0x00000001
 	nimDelete  = 0x00000002
 
 	mfString    = 0x00000000
@@ -339,16 +340,24 @@ func acquireSingleInstance() (func(), bool) {
 	}, false
 }
 
+type hkResult struct {
+	active string
+	err    error
+}
+
 type windowsBridge struct {
 	store         *ConfigStore
 	installed     bool
 	onEvent       func(kind string)
 	mu            sync.Mutex
+	hkReqMu       sync.Mutex
+	hkRespCh      chan hkResult
 	hwnd          uintptr
 	hIcon         uintptr
 	customIcon    bool
 	activeHK      string
 	desiredHK     string
+	startupHKWarn string
 	currentURL    string
 	launching     bool
 	targetHWND    uintptr
@@ -361,6 +370,7 @@ func newPlatformBridge(store *ConfigStore, installed bool, onEvent func(kind str
 		store:     store,
 		installed: installed,
 		onEvent:   onEvent,
+		hkRespCh:  make(chan hkResult, 1),
 		activeHK:  store.Get().Hotkey,
 		desiredHK: store.Get().Hotkey,
 	}
@@ -432,51 +442,98 @@ func createIndigoTrayIcon() (uintptr, bool) {
 	return fallback, false
 }
 
-func parseHotkeySpec(spec string) (uint32, uint32, bool) {
-	switch strings.ToLower(strings.TrimSpace(spec)) {
-	case "alt+q":
-		return modAlt | modNoRepeat, 'Q', true
-	case "ctrl+shift+r":
-		return modControl | modShift | modNoRepeat, 'R', true
-	case "alt+shift+d":
-		return modAlt | modShift | modNoRepeat, 'D', true
-	case "none":
-		return 0, 0, false
-	default:
-		return modAlt | modNoRepeat, 'Q', true
+func (b *windowsBridge) updateTrayTooltip(hwnd uintptr, activeHK string) {
+	if hwnd == 0 {
+		return
 	}
+	var nid notifyIconDataW
+	nid.cbSize = uint32(unsafe.Sizeof(nid))
+	nid.hWnd = hwnd
+	nid.uID = 1
+	nid.uFlags = nifTip
+	lbl := FormatHotkeyLabel(activeHK)
+	tip := "双版回信 Windows（" + lbl + " 呼出）"
+	if lbl == "已关闭" {
+		tip = "双版回信 Windows（托盘运行中）"
+	}
+	utf16Copy(nid.szTip[:], tip)
+	_, _, _ = procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }
 
-func (b *windowsBridge) registerHotkeyOnWindow(hwnd uintptr, spec string) string {
+func (b *windowsBridge) registerHotkeyOnWindow(hwnd uintptr, spec string, allowFallback bool) (string, error) {
+	prevHK := b.ActiveHotkey()
+	parsed, err := ParseHotkey(spec)
+	if err != nil {
+		return prevHK, err
+	}
+
 	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyID)
-	mods, vk, enabled := parseHotkeySpec(spec)
-	if !enabled {
+	if parsed.Disabled {
 		b.mu.Lock()
 		b.activeHK = "none"
+		if !allowFallback {
+			b.startupHKWarn = ""
+		}
 		b.mu.Unlock()
-		return "none"
+		b.updateTrayTooltip(hwnd, "none")
+		return "none", nil
 	}
-	ok, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(mods), uintptr(vk))
+
+	ok, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(parsed.Modifiers|hkModNoRepeat), uintptr(parsed.VK))
 	if ok != 0 {
 		b.mu.Lock()
-		b.activeHK = spec
+		b.activeHK = parsed.Canonical
+		if !allowFallback {
+			b.startupHKWarn = ""
+		}
 		b.mu.Unlock()
-		return spec
+		b.updateTrayTooltip(hwnd, parsed.Canonical)
+		return parsed.Canonical, nil
 	}
-	if strings.EqualFold(spec, "alt+q") {
-		fMods, fVk, _ := parseHotkeySpec("ctrl+shift+r")
-		ok2, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(fMods), uintptr(fVk))
-		if ok2 != 0 {
+
+	if !allowFallback {
+		// 冲突时尽量恢复旧的可用快捷键，避免设置页误点导致彻底失效
+		restored := "none"
+		if prevHK != "" && prevHK != "none" {
+			if prevP, perr := ParseHotkey(prevHK); perr == nil && !prevP.Disabled {
+				if okPrev, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(prevP.Modifiers|hkModNoRepeat), uintptr(prevP.VK)); okPrev != 0 {
+					restored = prevP.Canonical
+				}
+			}
+		}
+		b.mu.Lock()
+		b.activeHK = restored
+		b.mu.Unlock()
+		b.updateTrayTooltip(hwnd, restored)
+		return restored, errors.New("快捷键「" + FormatHotkeyLabel(parsed.Canonical) + "」已被其他软件占用，请换一个组合键（例如 Ctrl+Alt+Q、Alt+W 或 F9）")
+	}
+
+	// 启动阶段发生冲突时尝试备选组合，并记下提示供界面提醒用户可自定义修改
+	fallbacks := []string{"ctrl+alt+q", "ctrl+shift+r", "alt+shift+d", "f9"}
+	for _, cand := range fallbacks {
+		if cand == parsed.Canonical {
+			continue
+		}
+		fb, ferr := ParseHotkey(cand)
+		if ferr != nil || fb.Disabled {
+			continue
+		}
+		if ok2, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(fb.Modifiers|hkModNoRepeat), uintptr(fb.VK)); ok2 != 0 {
 			b.mu.Lock()
-			b.activeHK = "ctrl+shift+r"
+			b.activeHK = fb.Canonical
+			b.startupHKWarn = "原快捷键 " + FormatHotkeyLabel(parsed.Canonical) + " 已被其他软件占用，已自动临时切换为 " + FormatHotkeyLabel(fb.Canonical) + "；可在「⚙ 模型与设置」自由录制自定义快捷键。"
 			b.mu.Unlock()
-			return "ctrl+shift+r"
+			b.updateTrayTooltip(hwnd, fb.Canonical)
+			return fb.Canonical, nil
 		}
 	}
+
 	b.mu.Lock()
 	b.activeHK = "none"
+	b.startupHKWarn = "快捷键 " + FormatHotkeyLabel(parsed.Canonical) + " 及常用备选组合均被其他软件占用，请点击右上角「⚙ 模型与设置」自定义一个空闲组合键。"
 	b.mu.Unlock()
-	return "none"
+	b.updateTrayTooltip(hwnd, "none")
+	return "none", nil
 }
 
 func (b *windowsBridge) messageLoop(initial Config) {
@@ -518,10 +575,10 @@ func (b *windowsBridge) messageLoop(initial Config) {
 	nid.uFlags = nifMessage | nifIcon | nifTip
 	nid.uCallbackMessage = wmAppTray
 	nid.hIcon = hIcon
-	utf16Copy(nid.szTip[:], "双版回信 Windows（Alt+Q 呼出）")
+	utf16Copy(nid.szTip[:], "双版回信 Windows")
 	_, _, _ = procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 
-	b.registerHotkeyOnWindow(hwnd, initial.Hotkey)
+	_, _ = b.registerHotkeyOnWindow(hwnd, initial.Hotkey, true)
 	_, _, _ = procAddClipboardFormatListener.Call(hwnd)
 
 	var m winMsg
@@ -555,11 +612,9 @@ func (b *windowsBridge) showTrayMenu(hwnd uintptr) {
 		_, _, _ = procAppendMenuW.Call(menu, flags, id, uintptr(unsafe.Pointer(p)))
 	}
 
-	hkLabel := b.ActiveHotkey()
-	if hkLabel == "" || hkLabel == "none" {
+	hkLabel := FormatHotkeyLabel(b.ActiveHotkey())
+	if hkLabel == "" || hkLabel == "已关闭" {
 		hkLabel = "未启用快捷键"
-	} else {
-		hkLabel = strings.ToUpper(hkLabel)
 	}
 	addItem(mfString, menuOpen, "打开双版回信 ("+hkLabel+")")
 
@@ -663,7 +718,11 @@ func (b *windowsBridge) handleMessage(hwnd uintptr, msg uint32, wParam, lParam u
 		b.mu.Lock()
 		spec := b.desiredHK
 		b.mu.Unlock()
-		b.registerHotkeyOnWindow(hwnd, spec)
+		active, uerr := b.registerHotkeyOnWindow(hwnd, spec, false)
+		select {
+		case b.hkRespCh <- hkResult{active: active, err: uerr}:
+		default:
+		}
 		return 0
 	case wmAppQuit, wmClose:
 		_, _, _ = procDestroyWindow.Call(hwnd)
@@ -682,16 +741,45 @@ func (b *windowsBridge) ActiveHotkey() string {
 	return b.activeHK
 }
 
-func (b *windowsBridge) UpdateHotkey(spec string) (string, error) {
+func (b *windowsBridge) HotkeyWarning() string {
 	b.mu.Lock()
-	b.desiredHK = spec
+	defer b.mu.Unlock()
+	return b.startupHKWarn
+}
+
+func (b *windowsBridge) UpdateHotkey(spec string) (string, error) {
+	b.hkReqMu.Lock()
+	defer b.hkReqMu.Unlock()
+
+	parsed, err := ParseHotkey(spec)
+	if err != nil {
+		return b.ActiveHotkey(), err
+	}
+
+	b.mu.Lock()
+	b.desiredHK = parsed.Canonical
 	hwnd := b.hwnd
 	b.mu.Unlock()
-	if hwnd != 0 {
-		_, _, _ = procPostMessageW.Call(hwnd, wmAppUpdateHotkey, 0, 0)
-		time.Sleep(40 * time.Millisecond)
+
+	if hwnd == 0 {
+		b.mu.Lock()
+		b.activeHK = parsed.Canonical
+		b.mu.Unlock()
+		return parsed.Canonical, nil
 	}
-	return b.ActiveHotkey(), nil
+
+	select {
+	case <-b.hkRespCh:
+	default:
+	}
+
+	_, _, _ = procPostMessageW.Call(hwnd, wmAppUpdateHotkey, 0, 0)
+	select {
+	case res := <-b.hkRespCh:
+		return res.active, res.err
+	case <-time.After(1200 * time.Millisecond):
+		return b.ActiveHotkey(), errors.New("更新快捷键超时，请重试")
+	}
 }
 
 func (b *windowsBridge) Quit() {

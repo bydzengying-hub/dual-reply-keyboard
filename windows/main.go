@@ -21,7 +21,7 @@ var embeddedAppHTML string
 const (
 	appTitle       = "双版回信 Windows"
 	preferredPort  = 17835
-	appVersion     = "1.1.0"
+	appVersion     = "1.1.1"
 	portMarkerName = "dualreply-win.port"
 )
 
@@ -38,6 +38,7 @@ type PlatformBridge interface {
 	ApplyTopmost(pinned bool) error
 	UpdateHotkey(spec string) (string, error)
 	ActiveHotkey() string
+	HotkeyWarning() string
 	GetAutoStart() bool
 	SetAutoStart(enabled bool) error
 	Quit()
@@ -91,6 +92,7 @@ func (s *AppServer) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/api/info", s.handleInfo)
 	mux.HandleFunc("/api/config", s.handleConfig)
+	mux.HandleFunc("/api/hotkey", s.handleHotkey)
 	mux.HandleFunc("/api/clipboard", s.handleClipboard)
 	mux.HandleFunc("/api/insert", s.handleInsert)
 	mux.HandleFunc("/api/grab-draft", s.handleGrabDraft)
@@ -161,11 +163,13 @@ func (s *AppServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 	activeHK := cfg.Hotkey
 	targetTitle := ""
 	autoStart := false
+	hkWarn := ""
 	if s.bridge != nil {
 		if cur := s.bridge.ActiveHotkey(); cur != "" {
 			activeHK = cur
 		}
 		targetTitle = s.bridge.TargetWindowTitle()
+		hkWarn = s.bridge.HotkeyWarning()
 		if s.installed {
 			autoStart = s.bridge.GetAutoStart()
 		}
@@ -179,11 +183,57 @@ func (s *AppServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 		"installed":        s.installed,
 		"version":          appVersion,
 		"hotkey":           activeHK,
+		"hotkeyWarning":    hkWarn,
 		"pinned":           cfg.AlwaysOnTop,
 		"directInsertMode": cfg.DirectInsertMode,
 		"targetWindow":     targetTitle,
 		"autoStart":        autoStart,
 		"port":             s.port,
+	})
+}
+
+func (s *AppServer) handleHotkey(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var payload struct {
+		Hotkey string `json:"hotkey"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "请求格式无效"})
+		return
+	}
+	parsed, err := ParseHotkey(payload.Hotkey)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	actual := parsed.Canonical
+	if s.bridge != nil {
+		var uerr error
+		actual, uerr = s.bridge.UpdateHotkey(parsed.Canonical)
+		if uerr != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"ok":           false,
+				"error":        uerr.Error(),
+				"activeHotkey": actual,
+				"label":        FormatHotkeyLabel(actual),
+			})
+			return
+		}
+	}
+	cfg := s.store.Get()
+	cfg.Hotkey = actual
+	_, _ = s.store.Save(cfg)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"hotkey": actual,
+		"label":  FormatHotkeyLabel(actual),
 	})
 }
 
@@ -196,9 +246,17 @@ func (s *AppServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, s.store.Get())
 	case http.MethodPost:
+		prev := s.store.Get()
 		var next Config
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if _, perr := ParseHotkey(next.Hotkey); perr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error":  perr.Error(),
+				"config": prev,
+			})
 			return
 		}
 		saved, err := s.store.Save(next)
@@ -208,9 +266,21 @@ func (s *AppServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.bridge != nil {
 			_ = s.bridge.ApplyTopmost(saved.AlwaysOnTop)
-			if actualHK, err := s.bridge.UpdateHotkey(saved.Hotkey); err == nil && actualHK != "" && actualHK != saved.Hotkey {
-				saved.Hotkey = actualHK
-				saved, _ = s.store.Save(saved)
+			if saved.Hotkey != prev.Hotkey {
+				actualHK, uerr := s.bridge.UpdateHotkey(saved.Hotkey)
+				if uerr != nil {
+					saved.Hotkey = actualHK
+					saved, _ = s.store.Save(saved)
+					writeJSON(w, http.StatusConflict, map[string]any{
+						"error":  uerr.Error(),
+						"config": saved,
+					})
+					return
+				}
+				if actualHK != "" && actualHK != saved.Hotkey {
+					saved.Hotkey = actualHK
+					saved, _ = s.store.Save(saved)
+				}
 			}
 		}
 		writeJSON(w, http.StatusOK, saved)

@@ -1,3 +1,3 @@
-1a41be55d63e802d2035f6b6d3c752c3d2b7f456642bffc5edfa46198c4061e5  DualReply-Windows-Setup-v1.1.0-amd64.exe
-672eeaadf0a48bd0f7ea61975ffb8a9b53afe150bc8467141f2b80334ef6e28f  dual-reply-windows-v1.1.0-amd64.exe
-b7a3766d89972863516d00643bf441e547bb6a139c4dbd69c3b1fa1360b70dde  DualReply-Windows-Portable.html
+30a8504509072e5a014dbe73161386efbd1e6e467e743b940482eae9f3b37eea  DualReply-Windows-Setup-v1.1.1-amd64.exe
+16a94b58ff6d9ba80ce3e032324c0b73443f79324047814fef31b04336281ed8  dual-reply-windows-v1.1.1-amd64.exe
+47c5570753233a4a728ca13d8662fb6fb1ff479177d0b92e76c6e91932cdaf29  DualReply-Windows-Portable.html

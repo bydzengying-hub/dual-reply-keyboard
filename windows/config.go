@@ -29,6 +29,9 @@ type Config struct {
 	FastMode              bool   `json:"fastMode"`
 	HTTPProxy             string `json:"httpProxy"`
 	Hotkey                string `json:"hotkey"`
+	ShortcutGrabDraft     string `json:"shortcutGrabDraft"`
+	ShortcutBrief         string `json:"shortcutBrief"`
+	ShortcutFull          string `json:"shortcutFull"`
 	AlwaysOnTop           bool   `json:"alwaysOnTop"`
 	AutoWatchClipboard    bool   `json:"autoWatchClipboard"`
 	DirectInsertMode      bool   `json:"directInsertMode"`
@@ -56,6 +59,9 @@ func DefaultConfigForMode(installed bool) Config {
 		FastMode:              true,
 		HTTPProxy:             "",
 		Hotkey:                "alt+q",
+		ShortcutGrabDraft:     "alt+g",
+		ShortcutBrief:         "alt+1",
+		ShortcutFull:          "alt+2",
 		AlwaysOnTop:           true,
 		AutoWatchClipboard:    false,
 		DirectInsertMode:      installed,
@@ -100,12 +106,10 @@ func NormalizeConfig(c Config) Config {
 	}
 
 	c.HTTPProxy = strings.TrimSpace(c.HTTPProxy)
-	c.Hotkey = strings.ToLower(strings.TrimSpace(c.Hotkey))
-	switch c.Hotkey {
-	case "alt+q", "ctrl+shift+r", "alt+shift+d", "none":
-	default:
-		c.Hotkey = "alt+q"
-	}
+	c.Hotkey = NormalizeHotkeyOrDefault(c.Hotkey, "alt+q")
+	c.ShortcutGrabDraft = NormalizeHotkeyOrDefault(c.ShortcutGrabDraft, "alt+g")
+	c.ShortcutBrief = NormalizeHotkeyOrDefault(c.ShortcutBrief, "alt+1")
+	c.ShortcutFull = NormalizeHotkeyOrDefault(c.ShortcutFull, "alt+2")
 	if c.Theme != "dark" {
 		c.Theme = "light"
 	}

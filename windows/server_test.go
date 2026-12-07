@@ -22,6 +22,8 @@ type testBridge struct {
 	draft        string
 	pinned       bool
 	activeHK     string
+	conflictHK   string
+	hkWarn       string
 	targetTitle  string
 	autoStart    bool
 	installed    bool
@@ -92,16 +94,29 @@ func (t *testBridge) ApplyTopmost(pinned bool) error {
 }
 
 func (t *testBridge) UpdateHotkey(spec string) (string, error) {
+	parsed, err := ParseHotkey(spec)
+	if err != nil {
+		return t.ActiveHotkey(), err
+	}
 	t.mu.Lock()
-	t.activeHK = spec
-	t.mu.Unlock()
-	return spec, nil
+	defer t.mu.Unlock()
+	if t.conflictHK != "" && parsed.Canonical == t.conflictHK {
+		return t.activeHK, fmt.Errorf("快捷键「%s」已被其他软件占用", FormatHotkeyLabel(parsed.Canonical))
+	}
+	t.activeHK = parsed.Canonical
+	return parsed.Canonical, nil
 }
 
 func (t *testBridge) ActiveHotkey() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.activeHK
+}
+
+func (t *testBridge) HotkeyWarning() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.hkWarn
 }
 
 func (t *testBridge) GetAutoStart() bool {
@@ -423,8 +438,8 @@ func TestInstalledModeInsertGrabDraftAndAutoStart(t *testing.T) {
 	if err := json.Unmarshal(infoRec.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
 	}
-	if info["version"] != "1.1.0" || info["mode"] != "installed" || info["installed"] != true || info["directInsertMode"] != true || info["targetWindow"] != "微信" {
-		t.Fatalf("unexpected v1.1.0 installed info: %+v", info)
+	if info["version"] != "1.1.1" || info["mode"] != "installed" || info["installed"] != true || info["directInsertMode"] != true || info["targetWindow"] != "微信" {
+		t.Fatalf("unexpected v1.1.1 installed info: %+v", info)
 	}
 
 	// 2) /api/grab-draft 抓草稿
@@ -467,6 +482,63 @@ func TestInstalledModeInsertGrabDraftAndAutoStart(t *testing.T) {
 	portableSrv.Handler().ServeHTTP(pAutoRec, pAutoReq)
 	if pAutoRec.Code != http.StatusBadRequest {
 		t.Fatalf("portable autostart should return 400, got %d", pAutoRec.Code)
+	}
+}
+
+func TestCustomHotkeyAndConflictDetection(t *testing.T) {
+	srv, bridge, store := newTestEnv(t)
+	bridge.conflictHK = "alt+w"
+	bridge.hkWarn = "启动自动退避警告"
+	h := srv.Handler()
+
+	// 1) /api/info 返回 hotkeyWarning
+	infoRec := httptest.NewRecorder()
+	h.ServeHTTP(infoRec, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+	if !strings.Contains(infoRec.Body.String(), "启动自动退避警告") {
+		t.Fatalf("expected hotkeyWarning in /api/info, got %s", infoRec.Body.String())
+	}
+
+	// 2) 非法或系统保留组合键 (Ctrl+C) 应返回 400
+	badReq := httptest.NewRequest(http.MethodPost, "/api/hotkey", strings.NewReader(`{"hotkey":"ctrl+c"}`))
+	badReq.Header.Set("X-DualReply-Token", srv.token)
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for ctrl+c, got %d %s", badRec.Code, badRec.Body.String())
+	}
+
+	// 3) 合法自由录制快捷键 (Ctrl+Alt+Space) 应成功并写入配置
+	okReq := httptest.NewRequest(http.MethodPost, "/api/hotkey", strings.NewReader(`{"hotkey":"Ctrl + Alt + Spacebar"}`))
+	okReq.Header.Set("X-DualReply-Token", srv.token)
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), `"hotkey":"ctrl+alt+space"`) {
+		t.Fatalf("expected ctrl+alt+space ok, got %d %s", okRec.Code, okRec.Body.String())
+	}
+	if store.Get().Hotkey != "ctrl+alt+space" {
+		t.Fatalf("expected persisted hotkey ctrl+alt+space, got %q", store.Get().Hotkey)
+	}
+
+	// 4) 模拟被占用快捷键 (Alt+W) 返回 409 Conflict 且不覆盖现有有效快捷键 ctrl+alt+space
+	confReq := httptest.NewRequest(http.MethodPost, "/api/hotkey", strings.NewReader(`{"hotkey":"alt+w"}`))
+	confReq.Header.Set("X-DualReply-Token", srv.token)
+	confRec := httptest.NewRecorder()
+	h.ServeHTTP(confRec, confReq)
+	if confRec.Code != http.StatusConflict || !strings.Contains(confRec.Body.String(), `"activeHotkey":"ctrl+alt+space"`) {
+		t.Fatalf("expected 409 keeping ctrl+alt+space, got %d %s", confRec.Code, confRec.Body.String())
+	}
+	if store.Get().Hotkey != "ctrl+alt+space" || bridge.ActiveHotkey() != "ctrl+alt+space" {
+		t.Fatalf("active hotkey mutated on conflict!")
+	}
+
+	// 5) 窗内快捷键自定义持久化
+	cfg := store.Get()
+	cfg.ShortcutGrabDraft = "ctrl+shift+g"
+	cfg.ShortcutBrief = "f7"
+	cfg.ShortcutFull = "f8"
+	saved, err := store.Save(cfg)
+	if err != nil || saved.ShortcutGrabDraft != "ctrl+shift+g" || saved.ShortcutBrief != "f7" || saved.ShortcutFull != "f8" {
+		t.Fatalf("custom in-window shortcuts failed: %+v err=%v", saved, err)
 	}
 }
 

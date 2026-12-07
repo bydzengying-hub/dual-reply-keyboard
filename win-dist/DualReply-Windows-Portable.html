@@ -504,6 +504,29 @@
     .hidden {
       display: none !important;
     }
+
+    .hotkey-recorder {
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      text-align: center;
+    }
+
+    .hotkey-recorder.recording {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+
+    .status-error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .status-ok {
+      color: var(--emerald);
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -747,17 +770,24 @@
 
       <!-- 仅桌面版（安装版 / 便携 .exe）可见的集成选项 -->
       <div id="exe-settings-card" class="card hidden">
-        <div class="field-label" style="font-size: 14px;">Windows 桌面集成、类输入法直填与公司代理</div>
+        <div class="field-label" style="font-size: 14px;">Windows 全局快捷键（自由录制 · 实时检测冲突）与代理</div>
 
         <div class="form-grid two">
           <div class="form-field">
-            <label for="cfg-hotkey">全局呼出快捷键（仅用系统 RegisterHotKey）</label>
-            <select id="cfg-hotkey">
-              <option value="alt+q">Alt + Q（默认推荐）</option>
-              <option value="ctrl+shift+r">Ctrl + Shift + R</option>
-              <option value="alt+shift+d">Alt + Shift + D</option>
-              <option value="none">关闭全局快捷键</option>
-            </select>
+            <label for="cfg-hotkey-record">全局呼出快捷键（点击框后直接按组合键）</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="cfg-hotkey-record" class="hotkey-recorder" type="text" readonly value="Alt+Q" style="flex: 1;" title="点击此处，然后直接在键盘按下目标组合键" />
+              <button type="button" id="btn-hotkey-clear">关闭</button>
+              <button type="button" id="btn-hotkey-reset">默认</button>
+            </div>
+            <div class="row-left" style="padding-top: 2px;">
+              <span class="chips-label">常用替代：</span>
+              <button type="button" data-hk="ctrl+alt+q" class="chip hotkey-preset">Ctrl+Alt+Q</button>
+              <button type="button" data-hk="alt+w" class="chip hotkey-preset">Alt+W</button>
+              <button type="button" data-hk="ctrl+shift+space" class="chip hotkey-preset">Ctrl+Shift+Space</button>
+              <button type="button" data-hk="f9" class="chip hotkey-preset">F9</button>
+            </div>
+            <div id="hotkey-status-msg" class="chips-label">点击上方按键框即可自由录制任意组合键（若与微信/QQ/系统冲突会立即提醒）</div>
           </div>
           <div class="form-field">
             <label for="cfg-proxy">公司 HTTP 代理（留空默认读系统环境变量）</label>
@@ -779,17 +809,53 @@
         </label>
         <label class="check-row">
           <input id="cfg-watch-clip" type="checkbox" />
-          <span>自动监听剪贴板变化（Ctrl+C 后自动填框生成；关闭则仅按 Alt+Q 或点按钮读取）</span>
+          <span>自动监听剪贴板变化（Ctrl+C 后自动填框生成；关闭则仅按热键或点按钮读取）</span>
         </label>
         <label id="autostart-row" class="check-row hidden">
           <input id="cfg-autostart" type="checkbox" />
-          <span>开机自动启动（随 Windows 托盘常驻，随时 Alt+Q 呼出）</span>
+          <span>开机自动启动（随 Windows 托盘常驻，随时按热键呼出）</span>
         </label>
 
         <div class="row-between" style="padding-top: 4px;">
           <span id="cfg-storage-hint" class="chips-label">配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表</span>
           <button type="button" id="btn-quit-app" class="danger">完全退出后台托盘</button>
         </div>
+      </div>
+
+      <!-- 窗内操作快捷键自定义（桌面端 / 纯 HTML 端均可用） -->
+      <div id="shortcuts-settings-card" class="card">
+        <div class="row-between">
+          <div>
+            <div class="field-label" style="font-size: 14px;">窗内操作快捷键自定义（同样点击框按新键位即可修改）</div>
+            <div class="chips-label">支持任意 Ctrl / Alt / Win 组合或 F1～F12；修改后点右下角「保存设置」生效</div>
+          </div>
+          <button type="button" id="btn-sc-reset">全部恢复默认</button>
+        </div>
+
+        <div class="form-grid two">
+          <div id="sc-grab-row" class="form-field hidden">
+            <label for="cfg-sc-grab">抓取目标聊天框草稿</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="cfg-sc-grab" class="hotkey-recorder" type="text" readonly value="Alt+G" style="flex: 1;" />
+              <button type="button" id="btn-sc-grab-clear">关闭</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="cfg-sc-brief">⚡ 简略版（填入 / 复制正文）</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="cfg-sc-brief" class="hotkey-recorder" type="text" readonly value="Alt+1" style="flex: 1;" />
+              <button type="button" id="btn-sc-brief-clear">关闭</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="cfg-sc-full">📄 全面版（填入 / 复制正文）</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="cfg-sc-full" class="hotkey-recorder" type="text" readonly value="Alt+2" style="flex: 1;" />
+              <button type="button" id="btn-sc-full-clear">关闭</button>
+            </div>
+          </div>
+        </div>
+        <div id="sc-status-msg" class="chips-label"></div>
       </div>
 
       <!-- 双形态配置互通导出/导入 & 保存 -->
@@ -862,6 +928,147 @@
         { id: "to_hu", label: "译匈语", instruction: "Rewrite this reply into natural, idiomatic Hungarian (magyar nyelv), preserving the original meaning and tone." }
       ];
 
+      var HOTKEY_LABELS = {
+        space: "Space", pageup: "PageUp", pagedown: "PageDown", end: "End",
+        home: "Home", insert: "Insert", "`": "`", "-": "-", "=": "=",
+        "[": "[", "]": "]", "\\": "\\", ";": ";", "'": "'", ",": ",", ".": ".", "/": "/"
+      };
+      var HOTKEY_ALLOWED_SPECIAL = {
+        space: true, pageup: true, pagedown: true, end: true, home: true, insert: true,
+        "`": true, "-": true, "=": true, "[": true, "]": true, "\\": true,
+        ";": true, "'": true, ",": true, ".": true, "/": true
+      };
+      var HOTKEY_ALIASES = {
+        spacebar: "space", pgup: "pageup", pgdn: "pagedown", ins: "insert",
+        backquote: "`", backtick: "`", grave: "`", "~": "`",
+        minus: "-", equal: "=", plus: "=",
+        bracketleft: "[", bracketright: "]", backslash: "\\",
+        semicolon: ";", quote: "'", apostrophe: "'",
+        comma: ",", period: ".", slash: "/"
+      };
+      var BLOCKED_HOTKEYS = {
+        "ctrl+c": "Ctrl+C 是系统复制快捷键",
+        "ctrl+v": "Ctrl+V 是系统粘贴快捷键",
+        "ctrl+x": "Ctrl+X 是系统剪切快捷键",
+        "ctrl+a": "Ctrl+A 是系统全选快捷键",
+        "ctrl+z": "Ctrl+Z 是系统撤销快捷键",
+        "alt+f4": "Alt+F4 是关闭窗口快捷键"
+      };
+
+      function parseHotkeySpecJS(raw) {
+        var s = String(raw || "").toLowerCase().trim();
+        if (!s || s === "none" || s === "off" || s === "关闭") {
+          return { ok: true, spec: "none", disabled: true };
+        }
+        var parts = s.split("+");
+        var ctrl = false, alt = false, shift = false, win = false;
+        var keyPart = "";
+        for (var i = 0; i < parts.length; i++) {
+          var tok = parts[i].trim();
+          if (!tok) continue;
+          if (tok === "ctrl" || tok === "control") ctrl = true;
+          else if (tok === "alt" || tok === "menu" || tok === "option") alt = true;
+          else if (tok === "shift") shift = true;
+          else if (tok === "win" || tok === "meta" || tok === "super" || tok === "cmd" || tok === "windows") win = true;
+          else {
+            if (keyPart) return { ok: false, error: "不能同时包含多个主键" };
+            keyPart = HOTKEY_ALIASES[tok] || tok;
+          }
+        }
+        if (!keyPart) return { ok: false, error: "请再按一个字母、数字或 F1～F12 主键" };
+        var isF = /^f([1-9]|1[0-2])$/.test(keyPart);
+        var isAlphaNum = /^[a-z0-9]$/.test(keyPart);
+        if (!isF && !isAlphaNum && !HOTKEY_ALLOWED_SPECIAL[keyPart]) {
+          return { ok: false, error: "暂不支持按键「" + keyPart + "」" };
+        }
+        if (!isF && !ctrl && !alt && !win) {
+          return { ok: false, error: "除 F1～F12 外，须搭配 Ctrl、Alt 或 Win 键" };
+        }
+        var segs = [];
+        if (ctrl) segs.push("ctrl");
+        if (alt) segs.push("alt");
+        if (shift) segs.push("shift");
+        if (win) segs.push("win");
+        segs.push(keyPart);
+        var canon = segs.join("+");
+        if (BLOCKED_HOTKEYS[canon]) {
+          return { ok: false, error: BLOCKED_HOTKEYS[canon] + "，不可占用" };
+        }
+        return { ok: true, spec: canon, disabled: false };
+      }
+
+      function normalizeHotkeySpec(raw, fallback) {
+        if (!String(raw == null ? "" : raw).trim()) {
+          var fb = parseHotkeySpecJS(fallback || "none");
+          return fb.ok ? fb.spec : "none";
+        }
+        var r = parseHotkeySpecJS(raw);
+        if (r.ok) return r.spec;
+        var f = parseHotkeySpecJS(fallback || "none");
+        return f.ok ? f.spec : "none";
+      }
+
+      function formatHotkeyLabel(spec) {
+        var r = parseHotkeySpecJS(spec);
+        if (!r.ok) return String(spec || "");
+        if (r.disabled) return "已关闭";
+        return r.spec.split("+").map(function (p) {
+          if (p === "ctrl") return "Ctrl";
+          if (p === "alt") return "Alt";
+          if (p === "shift") return "Shift";
+          if (p === "win") return "Win";
+          if (HOTKEY_LABELS[p]) return HOTKEY_LABELS[p];
+          return p.toUpperCase();
+        }).join("+");
+      }
+
+      var CODE_TO_HOTKEY_KEY = {
+        Space: "space", Insert: "insert", Home: "home", End: "end",
+        PageUp: "pageup", PageDown: "pagedown",
+        Backquote: "`", Minus: "-", Equal: "=",
+        BracketLeft: "[", BracketRight: "]", Backslash: "\\",
+        Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/"
+      };
+
+      function codeFromKeyboardEvent(ev) {
+        var code = String((ev && ev.code) || "");
+        if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+        if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+        if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
+        if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
+        if (CODE_TO_HOTKEY_KEY[code]) return CODE_TO_HOTKEY_KEY[code];
+        var k = String((ev && ev.key) || "").trim().toLowerCase();
+        if (k === " ") return "space";
+        return HOTKEY_ALIASES[k] || k;
+      }
+
+      function isModifierOnlyEvent(ev) {
+        var code = String((ev && ev.code) || "");
+        var key = String((ev && ev.key) || "");
+        return /^(Shift|Control|Alt|Meta)(Left|Right)?$/.test(code) ||
+          key === "Shift" || key === "Control" || key === "Alt" || key === "Meta";
+      }
+
+      function eventToHotkeySpec(ev) {
+        if (!ev || isModifierOnlyEvent(ev)) return null;
+        var keyName = codeFromKeyboardEvent(ev);
+        if (!keyName) return { ok: false, error: "无法识别该按键" };
+        var segs = [];
+        if (ev.ctrlKey) segs.push("ctrl");
+        if (ev.altKey) segs.push("alt");
+        if (ev.shiftKey) segs.push("shift");
+        if (ev.metaKey) segs.push("win");
+        segs.push(keyName);
+        return parseHotkeySpecJS(segs.join("+"));
+      }
+
+      function matchHotkeyEvent(ev, spec) {
+        var r = parseHotkeySpecJS(spec);
+        if (!r.ok || r.disabled) return false;
+        var got = eventToHotkeySpec(ev);
+        return Boolean(got && got.ok && !got.disabled && got.spec === r.spec);
+      }
+
       var DEFAULT_CONFIG = {
         genKind: "openai",
         genBase: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -877,6 +1084,9 @@
         fastMode: true,
         httpProxy: "",
         hotkey: "alt+q",
+        shortcutGrabDraft: "alt+g",
+        shortcutBrief: "alt+1",
+        shortcutFull: "alt+2",
         alwaysOnTop: true,
         autoWatchClipboard: false,
         directInsertMode: false,
@@ -903,7 +1113,10 @@
           showChinesePreview: Boolean(o.showChinesePreview),
           fastMode: o.fastMode === undefined ? true : Boolean(o.fastMode),
           httpProxy: typeof o.httpProxy === "string" ? o.httpProxy.trim() : "",
-          hotkey: typeof o.hotkey === "string" && o.hotkey ? o.hotkey : "alt+q",
+          hotkey: normalizeHotkeySpec(o.hotkey, "alt+q"),
+          shortcutGrabDraft: normalizeHotkeySpec(o.shortcutGrabDraft, "alt+g"),
+          shortcutBrief: normalizeHotkeySpec(o.shortcutBrief, "alt+1"),
+          shortcutFull: normalizeHotkeySpec(o.shortcutFull, "alt+2"),
           alwaysOnTop: o.alwaysOnTop === undefined ? true : Boolean(o.alwaysOnTop),
           autoWatchClipboard: Boolean(o.autoWatchClipboard),
           directInsertMode: Boolean(o.directInsertMode),
@@ -1371,7 +1584,11 @@
           buildTranslateToZhPrompt: buildTranslateToZhPrompt,
           StreamDraftParser: StreamDraftParser,
           DualReplyParser: DualReplyParser,
-          normalizeConfig: normalizeConfig
+          normalizeConfig: normalizeConfig,
+          normalizeHotkeySpec: normalizeHotkeySpec,
+          formatHotkeyLabel: formatHotkeyLabel,
+          eventToHotkeySpec: eventToHotkeySpec,
+          matchHotkeyEvent: matchHotkeyEvent
         });
       }
 
@@ -1387,6 +1604,8 @@
       var appState = {
         config: normalizeConfig(DEFAULT_CONFIG),
         installed: false,
+        activeHotkey: "alt+q",
+        hotkeyWarning: "",
         targetWindow: "",
         autoStart: false,
         draftGrabbed: false,
@@ -1425,20 +1644,31 @@
         return "已配置 Key (" + s.slice(0, 4) + "…" + s.slice(-4) + ")";
       }
 
+      function shortcutSuffix(spec) {
+        var lbl = formatHotkeyLabel(spec);
+        return (lbl && lbl !== "已关闭") ? (" (" + lbl + ")") : "";
+      }
+
       function updateActionButtonsUI() {
-        var direct = LOCAL_MODE && appState.config.directInsertMode;
+        var g = appState.config;
+        var direct = LOCAL_MODE && g.directInsertMode;
         var bBtn = $("btn-brief-copy");
         var fBtn = $("btn-full-copy");
         var bOnly = $("btn-brief-copy-only");
         var fOnly = $("btn-full-copy-only");
+        var bSuf = shortcutSuffix(g.shortcutBrief);
+        var fSuf = shortcutSuffix(g.shortcutFull);
+        var grabSuf = shortcutSuffix(g.shortcutGrabDraft);
+        $("btn-grab-draft").textContent = "📥 抓输入框草稿" + grabSuf;
+
         if (direct) {
-          bBtn.textContent = appState.draftGrabbed ? "⚡ 替换草稿填入 (Alt+1)" : "⚡ 填入聊天框 (Alt+1)";
-          fBtn.textContent = appState.draftGrabbed ? "⚡ 替换草稿填入 (Alt+2)" : "⚡ 填入聊天框 (Alt+2)";
+          bBtn.textContent = (appState.draftGrabbed ? "⚡ 替换草稿填入" : "⚡ 填入聊天框") + bSuf;
+          fBtn.textContent = (appState.draftGrabbed ? "⚡ 替换草稿填入" : "⚡ 填入聊天框") + fSuf;
           bOnly.classList.remove("hidden");
           fOnly.classList.remove("hidden");
         } else {
-          bBtn.textContent = "复制正文 (Alt+1)";
-          fBtn.textContent = "复制正文 (Alt+2)";
+          bBtn.textContent = "复制正文" + bSuf;
+          fBtn.textContent = "复制正文" + fSuf;
           bOnly.classList.add("hidden");
           fOnly.classList.add("hidden");
         }
@@ -1450,16 +1680,24 @@
         $("key-state-label").textContent = configured
           ? ("当前模型：" + g.genModel + " · " + maskedKey(g.genKey))
           : "⚠ 尚未配置 API Key，请先点击右上角「⚙ 模型与设置」";
-        var hkText = g.hotkey === "none" ? "托盘模式" : g.hotkey.toUpperCase();
+        var realHK = appState.activeHotkey || g.hotkey;
+        var hkLbl = formatHotkeyLabel(realHK);
+        var hkText = hkLbl === "已关闭" ? "托盘模式" : hkLbl;
         $("mode-badge").textContent = LOCAL_MODE
           ? ((appState.installed ? "安装版 · " : "便携 .exe · ") + hkText)
           : "纯单文件 HTML · 零拦截";
         $("mode-badge").className = LOCAL_MODE ? "mode-badge" : "mode-badge html-only";
+
+        var bLbl = formatHotkeyLabel(g.shortcutBrief);
+        var fLbl = formatHotkeyLabel(g.shortcutFull);
+        var grabLbl = formatHotkeyLabel(g.shortcutGrabDraft);
+
         if (LOCAL_MODE) {
           $("btn-pin").classList.remove("hidden");
           $("btn-grab-draft").classList.remove("hidden");
           $("target-window-bar").classList.remove("hidden");
           $("exe-settings-card").classList.remove("hidden");
+          $("sc-grab-row").classList.remove("hidden");
           $("btn-pin").textContent = g.alwaysOnTop ? "📌 已置顶" : "📌 未置顶";
           $("btn-pin").className = g.alwaysOnTop ? "pinned-active" : "";
 
@@ -1471,17 +1709,19 @@
           if (g.directInsertMode) {
             pill.textContent = "类输入法一键直填";
             pill.className = "mode-badge";
-            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 锁定呼出 · <strong>Alt+G</strong> 抓输入框草稿 · <strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1/2</strong> 一键填入（永不自动发送）";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 锁定呼出 · <strong>" + grabLbl + "</strong> 抓草稿 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 填入（永不自动发送）";
           } else {
             pill.textContent = "安全复制模式";
             pill.className = "mode-badge html-only";
-            $("shortcut-hint").innerHTML = "快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭 · 永不自动发送";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 呼出 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 复制正文 · <strong>Esc</strong> 停止";
           }
 
           $("autostart-row").classList.toggle("hidden", !appState.installed);
           $("cfg-storage-hint").textContent = appState.installed
             ? "配置文件保存在 %APPDATA%\\DualReply\\dualreply-config.json（支持控制面板标准卸载）"
             : "配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表";
+        } else {
+          $("shortcut-hint").innerHTML = "快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 复制正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送";
         }
         updateActionButtonsUI();
       }
@@ -2055,6 +2295,15 @@
         });
       }
 
+      function setRecorderInput(id, spec) {
+        var el = $(id);
+        if (!el) return;
+        var norm = normalizeHotkeySpec(spec, "none");
+        el.setAttribute("data-spec", norm);
+        el.value = formatHotkeyLabel(norm);
+        el.classList.remove("recording");
+      }
+
       function fillSettingsForm(c) {
         $("cfg-kind").value = c.genKind;
         $("cfg-base").value = c.genBase;
@@ -2066,7 +2315,10 @@
         $("cfg-profile").value = c.userProfile;
         $("cfg-brief-rule").value = c.briefGuidance;
         $("cfg-full-rule").value = c.comprehensiveGuidance;
-        $("cfg-hotkey").value = c.hotkey;
+        setRecorderInput("cfg-hotkey-record", appState.activeHotkey || c.hotkey);
+        setRecorderInput("cfg-sc-grab", c.shortcutGrabDraft);
+        setRecorderInput("cfg-sc-brief", c.shortcutBrief);
+        setRecorderInput("cfg-sc-full", c.shortcutFull);
         $("cfg-proxy").value = c.httpProxy;
         $("cfg-direct-insert").checked = Boolean(c.directInsertMode);
         $("cfg-hide-after-insert").checked = Boolean(c.hideAfterInsert);
@@ -2090,7 +2342,10 @@
           userProfile: $("cfg-profile").value,
           briefGuidance: $("cfg-brief-rule").value,
           comprehensiveGuidance: $("cfg-full-rule").value,
-          hotkey: $("cfg-hotkey").value,
+          hotkey: $("cfg-hotkey-record").getAttribute("data-spec") || appState.activeHotkey || appState.config.hotkey,
+          shortcutGrabDraft: $("cfg-sc-grab").getAttribute("data-spec") || "alt+g",
+          shortcutBrief: $("cfg-sc-brief").getAttribute("data-spec") || "alt+1",
+          shortcutFull: $("cfg-sc-full").getAttribute("data-spec") || "alt+2",
           httpProxy: $("cfg-proxy").value,
           alwaysOnTop: $("cfg-topmost").checked,
           autoWatchClipboard: $("cfg-watch-clip").checked,
@@ -2101,12 +2356,30 @@
       }
 
       async function saveConfig(nextCfg) {
-        appState.config = normalizeConfig(nextCfg);
-        applyTheme(appState.config.theme);
+        var norm = normalizeConfig(nextCfg);
+        applyTheme(norm.theme);
         if (LOCAL_MODE) {
-          var saved = await localApi("/api/config", "POST", appState.config);
-          appState.config = normalizeConfig(saved);
+          var res = await fetch("/api/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-DualReply-Token": LOCAL_TOKEN },
+            body: JSON.stringify(norm)
+          });
+          var bodyText = await res.text();
+          var parsed = {};
+          try { parsed = JSON.parse(bodyText); } catch (_) {}
+          if (!res.ok) {
+            if (parsed && parsed.config) {
+              appState.config = normalizeConfig(parsed.config);
+              appState.activeHotkey = appState.config.hotkey;
+              fillSettingsForm(appState.config);
+              updateStatusUI();
+            }
+            throw new Error((parsed && parsed.error) || bodyText || ("HTTP " + res.status));
+          }
+          appState.config = normalizeConfig(parsed);
+          appState.activeHotkey = appState.config.hotkey;
         } else {
+          appState.config = norm;
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(appState.config));
           } catch (_) {}
@@ -2119,6 +2392,8 @@
           try {
             var info = await localApi("/api/info", "GET");
             appState.installed = Boolean(info && info.installed);
+            appState.activeHotkey = String((info && info.hotkey) || "alt+q");
+            appState.hotkeyWarning = String((info && info.hotkeyWarning) || "");
             appState.targetWindow = String((info && info.targetWindow) || "");
             appState.autoStart = Boolean(info && info.autoStart);
           } catch (_) {}
@@ -2138,6 +2413,9 @@
         syncQuickChipUI();
         fillSettingsForm(appState.config);
         updateStatusUI();
+        if (appState.hotkeyWarning) {
+          showBanner(appState.hotkeyWarning, "warn");
+        }
       }
 
       function openSettingsView(open) {
@@ -2421,28 +2699,147 @@
         reader.readAsText(file, "utf-8");
       });
 
+      async function applyGlobalHotkey(spec) {
+        var msgEl = $("hotkey-status-msg");
+        if (!LOCAL_MODE) {
+          setRecorderInput("cfg-hotkey-record", spec);
+          return;
+        }
+        msgEl.className = "chips-label";
+        msgEl.textContent = "正在向 Windows 注册并检测是否与其他软件冲突…";
+        try {
+          var res = await fetch("/api/hotkey", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-DualReply-Token": LOCAL_TOKEN },
+            body: JSON.stringify({ hotkey: spec })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (!res.ok || !data.ok) {
+            var restored = data.activeHotkey || appState.activeHotkey || "alt+q";
+            appState.activeHotkey = restored;
+            appState.config.hotkey = restored;
+            setRecorderInput("cfg-hotkey-record", restored);
+            msgEl.className = "chips-label status-error";
+            msgEl.textContent = "⚠ " + (data.error || ("设置失败 HTTP " + res.status));
+            updateStatusUI();
+            return;
+          }
+          appState.activeHotkey = data.hotkey;
+          appState.config.hotkey = data.hotkey;
+          appState.hotkeyWarning = "";
+          showBanner("", "info");
+          setRecorderInput("cfg-hotkey-record", data.hotkey);
+          msgEl.className = "chips-label status-ok";
+          msgEl.textContent = data.hotkey === "none"
+            ? "已关闭全局快捷键（可随时点击上方框重录）"
+            : ("已立即生效 ✓：以后按「" + data.label + "」呼出，未与其他软件冲突");
+          updateStatusUI();
+        } catch (err) {
+          setRecorderInput("cfg-hotkey-record", appState.activeHotkey || appState.config.hotkey);
+          msgEl.className = "chips-label status-error";
+          msgEl.textContent = "更新快捷键失败：" + (err.message || err);
+        }
+      }
+
+      function bindHotkeyRecorder(inputId, onRecorded, statusElId) {
+        var el = $(inputId);
+        if (!el) return;
+        el.addEventListener("focus", function () {
+          el.classList.add("recording");
+          el.value = "请按组合键 (Esc取消)...";
+        });
+        el.addEventListener("blur", function () {
+          el.classList.remove("recording");
+          el.value = formatHotkeyLabel(el.getAttribute("data-spec") || "none");
+        });
+        el.addEventListener("keydown", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (ev.key === "Escape") {
+            el.blur();
+            return;
+          }
+          var parsed = eventToHotkeySpec(ev);
+          if (parsed === null) return;
+          if (!parsed.ok) {
+            if (statusElId) {
+              $(statusElId).className = "chips-label status-error";
+              $(statusElId).textContent = "⚠ " + parsed.error;
+            }
+            return;
+          }
+          onRecorded(parsed.spec);
+          el.blur();
+        });
+      }
+
+      bindHotkeyRecorder("cfg-hotkey-record", function (spec) {
+        applyGlobalHotkey(spec);
+      }, "hotkey-status-msg");
+
+      document.querySelectorAll(".hotkey-preset").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          applyGlobalHotkey(btn.getAttribute("data-hk"));
+        });
+      });
+
+      $("btn-hotkey-clear").addEventListener("click", function () {
+        applyGlobalHotkey("none");
+      });
+
+      $("btn-hotkey-reset").addEventListener("click", function () {
+        applyGlobalHotkey("alt+q");
+      });
+
+      function bindLocalShortcutRecorder(inputId, clearBtnId) {
+        bindHotkeyRecorder(inputId, function (spec) {
+          setRecorderInput(inputId, spec);
+          $("sc-status-msg").className = "chips-label status-ok";
+          $("sc-status-msg").textContent = "已记录「" + formatHotkeyLabel(spec) + "」，点击右下角「💾 保存设置」生效";
+        }, "sc-status-msg");
+        $(clearBtnId).addEventListener("click", function () {
+          setRecorderInput(inputId, "none");
+          $("sc-status-msg").className = "chips-label";
+          $("sc-status-msg").textContent = "已禁用该项快捷键，点击右下角「💾 保存设置」生效";
+        });
+      }
+
+      bindLocalShortcutRecorder("cfg-sc-grab", "btn-sc-grab-clear");
+      bindLocalShortcutRecorder("cfg-sc-brief", "btn-sc-brief-clear");
+      bindLocalShortcutRecorder("cfg-sc-full", "btn-sc-full-clear");
+
+      $("btn-sc-reset").addEventListener("click", function () {
+        setRecorderInput("cfg-sc-grab", "alt+g");
+        setRecorderInput("cfg-sc-brief", "alt+1");
+        setRecorderInput("cfg-sc-full", "alt+2");
+        $("sc-status-msg").className = "chips-label";
+        $("sc-status-msg").textContent = "已重置为默认 Alt+G / Alt+1 / Alt+2，请点「💾 保存设置」";
+      });
+
       $("btn-quit-app").addEventListener("click", async function () {
         if (!LOCAL_MODE) return;
         try { await localApi("/api/quit", "POST", {}); } catch (_) {}
         window.close();
       });
 
-      // 键盘快捷键
+      // 键盘快捷键（动态匹配自定义组合键；录制框聚焦时放行录制逻辑）
       document.addEventListener("keydown", function (ev) {
+        var active = document.activeElement;
+        if (active && active.classList && active.classList.contains("hotkey-recorder")) {
+          return;
+        }
         if (ev.ctrlKey && ev.key === "Enter") {
           ev.preventDefault();
           generateDualReplyFlow();
-        } else if (ev.altKey && ev.key === "1") {
+        } else if (matchHotkeyEvent(ev, appState.config.shortcutBrief)) {
           ev.preventDefault();
           insertOrCopyCard("brief");
-        } else if (ev.altKey && ev.key === "2") {
+        } else if (matchHotkeyEvent(ev, appState.config.shortcutFull)) {
           ev.preventDefault();
           insertOrCopyCard("full");
-        } else if (ev.altKey && (ev.key === "g" || ev.key === "G")) {
-          if (LOCAL_MODE) {
-            ev.preventDefault();
-            grabDraftFromChat();
-          }
+        } else if (LOCAL_MODE && matchHotkeyEvent(ev, appState.config.shortcutGrabDraft)) {
+          ev.preventDefault();
+          grabDraftFromChat();
         } else if (ev.key === "Escape") {
           if (appState.generating && appState.abortCtrl) {
             appState.abortCtrl.abort();

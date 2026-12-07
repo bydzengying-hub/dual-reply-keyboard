@@ -3,22 +3,22 @@ Unicode True
 !include "MUI2.nsh"
 
 !define APP_NAME "双版回信"
-!define APP_VERSION "1.1.0"
+!define APP_VERSION "1.1.1"
 !define APP_PUBLISHER "DualReply Contributors (MIT)"
 !define APP_EXE "DualReply.exe"
 !define UNINST_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\DualReply"
 
 Name "${APP_NAME} Windows ${APP_VERSION}"
-OutFile "../win-dist/DualReply-Windows-Setup-v1.1.0-amd64.exe"
+OutFile "../win-dist/DualReply-Windows-Setup-v1.1.1-amd64.exe"
 InstallDir "$LOCALAPPDATA\DualReply"
 InstallDirRegKey HKCU "Software\DualReply" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.1.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "双版回信 Windows"
 VIAddVersionKey /LANG=2052 "CompanyName" "${APP_PUBLISHER}"
-VIAddVersionKey /LANG=2052 "FileDescription" "双版回信 Windows 1.1.0 标准安装程序（类输入法一键直填 + 离线便携版）"
+VIAddVersionKey /LANG=2052 "FileDescription" "双版回信 Windows 1.1.1 标准安装程序（自定义快捷键 + 类输入法一键直填）"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 
@@ -27,11 +27,11 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_ABORTWARNING
 
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 双版回信 Windows ${APP_VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "本向导将在您的 Windows 用户目录安装「双版回信」桌面助手（无需管理员权限）。$\r$\n$\r$\n• 类似输入法的跨软件协同：切回聊天框自动记住窗口，Alt+G 一键抓草稿，Alt+1 / Alt+2 直接填入正文，永不自动发送。$\r$\n• 支持中 / 英 / 匈三语流式生成与 10 家模型预设。$\r$\n• 附带纯单文件零拦截 HTML 版，并支持从 Windows 设置随时干净卸载。"
+!define MUI_WELCOMEPAGE_TEXT "本向导将在您的 Windows 用户目录安装「双版回信」桌面助手（无需管理员权限）。$\r$\n$\r$\n• 类似输入法的跨软件协同：支持设置自由录制全部快捷键并实时检测冲突，按热键锁定聊天窗、Alt+G 抓草稿、Alt+1 / Alt+2 直接填入正文，永不自动发送。$\r$\n• 支持中 / 英 / 匈三语流式生成与 10 家模型预设。$\r$\n• 附带纯单文件零拦截 HTML 版，并支持从 Windows 设置随时干净卸载。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "--installed"
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动 双版回信（随系统托盘常驻，按 Alt+Q 随时呼出）"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 双版回信（随系统托盘常驻）"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "../LICENSE"
@@ -53,7 +53,7 @@ Section "主程序与离线网页（必需）" SecCore
   Sleep 350
 
   SetOutPath "$INSTDIR"
-  File "/oname=${APP_EXE}" "../win-dist/dual-reply-windows-v1.1.0-amd64.exe"
+  File "/oname=${APP_EXE}" "../win-dist/dual-reply-windows-v1.1.1-amd64.exe"
   File "/oname=DualReply-Windows-Portable.html" "../win-dist/DualReply-Windows-Portable.html"
   File "/oname=dualreply.ico" "assets/dualreply.ico"
 
