@@ -527,6 +527,14 @@
 
     <!-- 主工作视图 -->
     <main id="main-view" style="display: flex; flex-direction: column; gap: 10px;">
+      <!-- 目标窗口状态栏（仅桌面端可见） -->
+      <div id="target-window-bar" class="card hidden" style="padding: 6px 10px;">
+        <div class="row-between">
+          <span id="target-window-label" class="chips-label">🎯 未锁定目标聊天窗口（切到聊天软件按 Alt+Q 即可锁定）</span>
+          <span id="direct-mode-pill" class="mode-badge html-only">安全复制模式</span>
+        </div>
+      </div>
+
       <!-- 双槽输入卡片 -->
       <section class="card">
         <div>
@@ -548,6 +556,7 @@
           <div class="row-between" style="margin-bottom: 4px;">
             <label for="hint-input" class="field-label brand">我的要点 / 草稿（无需复制对方消息也可直接生成）</label>
             <div class="row-left">
+              <button type="button" id="btn-grab-draft" class="hidden" title="切回聊天框全选复制你正在写的草稿 (Alt+G)">📥 抓输入框草稿 (Alt+G)</button>
               <button type="button" id="btn-voice-hint" class="hidden" title="语音口述要点">🎤</button>
               <button type="button" id="btn-clear-hint">清空</button>
             </div>
@@ -617,6 +626,7 @@
 
           <div class="draft-actions">
             <button type="button" id="btn-brief-copy" class="primary copy-main">复制正文 (Alt+1)</button>
+            <button type="button" id="btn-brief-copy-only" class="hidden">仅复制</button>
             <button type="button" id="btn-brief-refine">AI 微调 ▾</button>
           </div>
 
@@ -642,6 +652,7 @@
 
           <div class="draft-actions">
             <button type="button" id="btn-full-copy" class="primary copy-main">复制正文 (Alt+2)</button>
+            <button type="button" id="btn-full-copy-only" class="hidden">仅复制</button>
             <button type="button" id="btn-full-refine">AI 微调 ▾</button>
           </div>
 
@@ -649,7 +660,7 @@
         </article>
       </section>
 
-      <div class="shortcut-hint">
+      <div id="shortcut-hint" class="shortcut-hint">
         快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送
       </div>
     </main>
@@ -734,9 +745,9 @@
         </div>
       </div>
 
-      <!-- 仅 .exe 便携版可见的桌面集成选项 -->
+      <!-- 仅桌面版（安装版 / 便携 .exe）可见的集成选项 -->
       <div id="exe-settings-card" class="card hidden">
-        <div class="field-label" style="font-size: 14px;">Windows 便携版桌面与公司代理设置</div>
+        <div class="field-label" style="font-size: 14px;">Windows 桌面集成、类输入法直填与公司代理</div>
 
         <div class="form-grid two">
           <div class="form-field">
@@ -755,16 +766,28 @@
         </div>
 
         <label class="check-row">
+          <input id="cfg-direct-insert" type="checkbox" />
+          <span>类输入法一键直填模式（点击「填入聊天框」自动切回目标窗粘贴正文，永不自动发送）</span>
+        </label>
+        <label class="check-row">
+          <input id="cfg-hide-after-insert" type="checkbox" />
+          <span>填入聊天框后自动最小化本窗口</span>
+        </label>
+        <label class="check-row">
           <input id="cfg-topmost" type="checkbox" checked />
-          <span>窗口保持最前置顶（方便一边看聊天窗一边点复制）</span>
+          <span>窗口保持最前置顶（方便一边看聊天窗一边点选）</span>
         </label>
         <label class="check-row">
           <input id="cfg-watch-clip" type="checkbox" />
           <span>自动监听剪贴板变化（Ctrl+C 后自动填框生成；关闭则仅按 Alt+Q 或点按钮读取）</span>
         </label>
+        <label id="autostart-row" class="check-row hidden">
+          <input id="cfg-autostart" type="checkbox" />
+          <span>开机自动启动（随 Windows 托盘常驻，随时 Alt+Q 呼出）</span>
+        </label>
 
         <div class="row-between" style="padding-top: 4px;">
-          <span class="chips-label">配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表</span>
+          <span id="cfg-storage-hint" class="chips-label">配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表</span>
           <button type="button" id="btn-quit-app" class="danger">完全退出后台托盘</button>
         </div>
       </div>
@@ -856,6 +879,8 @@
         hotkey: "alt+q",
         alwaysOnTop: true,
         autoWatchClipboard: false,
+        directInsertMode: false,
+        hideAfterInsert: false,
         theme: "light"
       };
 
@@ -881,6 +906,8 @@
           hotkey: typeof o.hotkey === "string" && o.hotkey ? o.hotkey : "alt+q",
           alwaysOnTop: o.alwaysOnTop === undefined ? true : Boolean(o.alwaysOnTop),
           autoWatchClipboard: Boolean(o.autoWatchClipboard),
+          directInsertMode: Boolean(o.directInsertMode),
+          hideAfterInsert: Boolean(o.hideAfterInsert),
           theme: o.theme === "dark" ? "dark" : "light"
         };
       }
@@ -1359,6 +1386,10 @@
 
       var appState = {
         config: normalizeConfig(DEFAULT_CONFIG),
+        installed: false,
+        targetWindow: "",
+        autoStart: false,
+        draftGrabbed: false,
         style: "natural",
         lang: "auto",
         intent: "auto",
@@ -1394,20 +1425,65 @@
         return "已配置 Key (" + s.slice(0, 4) + "…" + s.slice(-4) + ")";
       }
 
+      function updateActionButtonsUI() {
+        var direct = LOCAL_MODE && appState.config.directInsertMode;
+        var bBtn = $("btn-brief-copy");
+        var fBtn = $("btn-full-copy");
+        var bOnly = $("btn-brief-copy-only");
+        var fOnly = $("btn-full-copy-only");
+        if (direct) {
+          bBtn.textContent = appState.draftGrabbed ? "⚡ 替换草稿填入 (Alt+1)" : "⚡ 填入聊天框 (Alt+1)";
+          fBtn.textContent = appState.draftGrabbed ? "⚡ 替换草稿填入 (Alt+2)" : "⚡ 填入聊天框 (Alt+2)";
+          bOnly.classList.remove("hidden");
+          fOnly.classList.remove("hidden");
+        } else {
+          bBtn.textContent = "复制正文 (Alt+1)";
+          fBtn.textContent = "复制正文 (Alt+2)";
+          bOnly.classList.add("hidden");
+          fOnly.classList.add("hidden");
+        }
+      }
+
       function updateStatusUI() {
         var g = appState.config;
         var configured = Boolean(g.genKey && g.genBase && g.genModel);
         $("key-state-label").textContent = configured
           ? ("当前模型：" + g.genModel + " · " + maskedKey(g.genKey))
           : "⚠ 尚未配置 API Key，请先点击右上角「⚙ 模型与设置」";
-        $("mode-badge").textContent = LOCAL_MODE ? ("便携 .exe · " + (g.hotkey === "none" ? "托盘模式" : g.hotkey.toUpperCase())) : "纯单文件 HTML · 零拦截";
+        var hkText = g.hotkey === "none" ? "托盘模式" : g.hotkey.toUpperCase();
+        $("mode-badge").textContent = LOCAL_MODE
+          ? ((appState.installed ? "安装版 · " : "便携 .exe · ") + hkText)
+          : "纯单文件 HTML · 零拦截";
         $("mode-badge").className = LOCAL_MODE ? "mode-badge" : "mode-badge html-only";
         if (LOCAL_MODE) {
           $("btn-pin").classList.remove("hidden");
+          $("btn-grab-draft").classList.remove("hidden");
+          $("target-window-bar").classList.remove("hidden");
           $("exe-settings-card").classList.remove("hidden");
           $("btn-pin").textContent = g.alwaysOnTop ? "📌 已置顶" : "📌 未置顶";
           $("btn-pin").className = g.alwaysOnTop ? "pinned-active" : "";
+
+          $("target-window-label").textContent = appState.targetWindow
+            ? ("🎯 目标聊天窗：" + appState.targetWindow)
+            : "🎯 未锁定窗口（切回聊天软件按 " + hkText + " 即锁定）";
+
+          var pill = $("direct-mode-pill");
+          if (g.directInsertMode) {
+            pill.textContent = "类输入法一键直填";
+            pill.className = "mode-badge";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 锁定呼出 · <strong>Alt+G</strong> 抓输入框草稿 · <strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1/2</strong> 一键填入（永不自动发送）";
+          } else {
+            pill.textContent = "安全复制模式";
+            pill.className = "mode-badge html-only";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭 · 永不自动发送";
+          }
+
+          $("autostart-row").classList.toggle("hidden", !appState.installed);
+          $("cfg-storage-hint").textContent = appState.installed
+            ? "配置文件保存在 %APPDATA%\\DualReply\\dualreply-config.json（支持控制面板标准卸载）"
+            : "配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表";
         }
+        updateActionButtonsUI();
       }
 
       function showBanner(msg, type) {
@@ -1776,13 +1852,79 @@
         }
 
         var btn = $(which === "brief" ? "btn-brief-copy" : "btn-full-copy");
-        var orig = which === "brief" ? "复制正文 (Alt+1)" : "复制正文 (Alt+2)";
         btn.textContent = ok ? "已复制纯净正文 ✓（去聊天框 Ctrl+V）" : "请全选正文按 Ctrl+C 复制";
         btn.className = "success copy-main";
         setTimeout(function () {
-          btn.textContent = orig;
           btn.className = "primary copy-main";
+          updateActionButtonsUI();
         }, 2000);
+      }
+
+      async function insertOrCopyCard(which) {
+        if (!LOCAL_MODE || !appState.config.directInsertMode) {
+          return copyReplyCard(which);
+        }
+        var editorEl = $(which === "brief" ? "brief-editor" : "full-editor");
+        var isEditing = which === "brief" ? appState.briefEditing : appState.fullEditing;
+        var text = (isEditing ? editorEl.value : (which === "brief" ? appState.brief : appState.comprehensive)).trim();
+        if (!text) return;
+
+        appState.lastCopiedByUs = text;
+        var btn = $(which === "brief" ? "btn-brief-copy" : "btn-full-copy");
+        btn.textContent = "正在填入聊天框…";
+        try {
+          var res = await localApi("/api/insert", "POST", {
+            text: text,
+            replaceAll: Boolean(appState.draftGrabbed)
+          });
+          if (res.targetWindow) {
+            appState.targetWindow = res.targetWindow;
+          }
+          appState.draftGrabbed = false;
+          btn.textContent = res.inserted
+            ? ("已填入「" + (res.targetWindow || "聊天框") + "」✓（请核对后手动发送）")
+            : "未锁定目标窗，已复制正文 ✓";
+          btn.className = "success copy-main";
+        } catch (err) {
+          showBanner("直填失败，已改为复制剪贴板：" + (err.message || err), "warn");
+          return copyReplyCard(which);
+        }
+        setTimeout(function () {
+          btn.className = "primary copy-main";
+          updateStatusUI();
+        }, 2200);
+      }
+
+      async function grabDraftFromChat() {
+        if (!LOCAL_MODE) return;
+        var btn = $("btn-grab-draft");
+        btn.disabled = true;
+        btn.textContent = "📥 抓取中…";
+        try {
+          var res = await localApi("/api/grab-draft", "POST", {});
+          if (res.targetWindow) {
+            appState.targetWindow = res.targetWindow;
+            updateStatusUI();
+          }
+          var draft = String((res && res.draft) || "").trim();
+          if (!draft) {
+            showBanner("目标窗口输入框为空；你可以直接在「我的要点 / 草稿」写几个字需求。", "info");
+            $("hint-input").focus();
+          } else {
+            showBanner("", "info");
+            $("hint-input").value = draft;
+            appState.draftGrabbed = true;
+            updateActionButtonsUI();
+            if (appState.config.genKey) {
+              generateDualReplyFlow();
+            }
+          }
+        } catch (err) {
+          showBanner("抓取草稿失败：" + (err.message || err), "warn");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "📥 抓输入框草稿 (Alt+G)";
+        }
       }
 
       function toggleEditCard(which) {
@@ -1926,8 +2068,11 @@
         $("cfg-full-rule").value = c.comprehensiveGuidance;
         $("cfg-hotkey").value = c.hotkey;
         $("cfg-proxy").value = c.httpProxy;
+        $("cfg-direct-insert").checked = Boolean(c.directInsertMode);
+        $("cfg-hide-after-insert").checked = Boolean(c.hideAfterInsert);
         $("cfg-topmost").checked = c.alwaysOnTop;
         $("cfg-watch-clip").checked = c.autoWatchClipboard;
+        $("cfg-autostart").checked = Boolean(appState.autoStart);
         renderPresetButtons();
       }
 
@@ -1949,6 +2094,8 @@
           httpProxy: $("cfg-proxy").value,
           alwaysOnTop: $("cfg-topmost").checked,
           autoWatchClipboard: $("cfg-watch-clip").checked,
+          directInsertMode: $("cfg-direct-insert").checked,
+          hideAfterInsert: $("cfg-hide-after-insert").checked,
           theme: appState.config.theme
         });
       }
@@ -1957,7 +2104,8 @@
         appState.config = normalizeConfig(nextCfg);
         applyTheme(appState.config.theme);
         if (LOCAL_MODE) {
-          await localApi("/api/config", "POST", appState.config);
+          var saved = await localApi("/api/config", "POST", appState.config);
+          appState.config = normalizeConfig(saved);
         } else {
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(appState.config));
@@ -1968,6 +2116,12 @@
 
       async function loadConfig() {
         if (LOCAL_MODE) {
+          try {
+            var info = await localApi("/api/info", "GET");
+            appState.installed = Boolean(info && info.installed);
+            appState.targetWindow = String((info && info.targetWindow) || "");
+            appState.autoStart = Boolean(info && info.autoStart);
+          } catch (_) {}
           try {
             var remote = await localApi("/api/config", "GET");
             appState.config = normalizeConfig(remote);
@@ -2007,13 +2161,13 @@
           try {
             text = String(await navigator.clipboard.readText() || "").trim();
           } catch (_) {
-            showBanner("浏览器限制直接后台读取剪贴板，请在「对方消息」输入框按 Ctrl+V 粘贴，或换用绿色便携 .exe 版实现一键自动读取。", "warn");
+            showBanner("浏览器限制直接后台读取剪贴板，请在「对方消息」输入框按 Ctrl+V 粘贴，或换用绿色便携 .exe / 安装版实现一键自动读取。", "warn");
             $("incoming-input").focus();
             return false;
           }
         }
         if (!text) {
-          showBanner("剪贴板当前为空；也可以直接在「我的要点 / 草稿」写几个字生成回复。", "info");
+          showBanner("剪贴板当前为空；也可以直接在「我的要点 / 草稿」写几个字或点「📥 抓输入框草稿」生成回复。", "info");
           $("hint-input").focus();
           return false;
         }
@@ -2037,6 +2191,10 @@
           try {
             var data = JSON.parse(ev.data || "{}");
             var clip = String(data.clipboard || "").trim();
+            if (data.targetWindow) {
+              appState.targetWindow = String(data.targetWindow).trim();
+              updateStatusUI();
+            }
             openSettingsView(false);
             if (clip && clip !== appState.lastCopiedByUs && clip !== $("incoming-input").value.trim()) {
               $("incoming-input").value = clip;
@@ -2131,8 +2289,12 @@
         $("incoming-zh-box").classList.add("hidden");
       });
 
+      $("btn-grab-draft").addEventListener("click", grabDraftFromChat);
+
       $("btn-clear-hint").addEventListener("click", function () {
         $("hint-input").value = "";
+        appState.draftGrabbed = false;
+        updateActionButtonsUI();
         $("hint-input").focus();
       });
 
@@ -2169,8 +2331,10 @@
         });
       });
 
-      $("btn-brief-copy").addEventListener("click", function () { copyReplyCard("brief"); });
-      $("btn-full-copy").addEventListener("click", function () { copyReplyCard("full"); });
+      $("btn-brief-copy").addEventListener("click", function () { insertOrCopyCard("brief"); });
+      $("btn-full-copy").addEventListener("click", function () { insertOrCopyCard("full"); });
+      $("btn-brief-copy-only").addEventListener("click", function () { copyReplyCard("brief"); });
+      $("btn-full-copy-only").addEventListener("click", function () { copyReplyCard("full"); });
       $("btn-brief-edit").addEventListener("click", function () { toggleEditCard("brief"); });
       $("btn-full-edit").addEventListener("click", function () { toggleEditCard("full"); });
       $("btn-brief-zh").addEventListener("click", function () { translateCardZh("brief"); });
@@ -2194,7 +2358,12 @@
         var next = collectSettingsForm();
         try {
           await saveConfig(next);
-          $("save-cfg-msg").textContent = "已保存 ✓（可在两套 Windows 形态间导出/导入共享）";
+          if (LOCAL_MODE && appState.installed) {
+            var wantedAuto = $("cfg-autostart").checked;
+            var autoRes = await localApi("/api/autostart", "POST", { enabled: wantedAuto });
+            appState.autoStart = Boolean(autoRes && autoRes.enabled);
+          }
+          $("save-cfg-msg").textContent = "已保存 ✓（可通过导出/导入 JSON 与各端共享）";
           setTimeout(function () { openSettingsView(false); }, 450);
         } catch (err) {
           $("save-cfg-msg").textContent = "保存失败：" + (err.message || err);
@@ -2265,10 +2434,15 @@
           generateDualReplyFlow();
         } else if (ev.altKey && ev.key === "1") {
           ev.preventDefault();
-          copyReplyCard("brief");
+          insertOrCopyCard("brief");
         } else if (ev.altKey && ev.key === "2") {
           ev.preventDefault();
-          copyReplyCard("full");
+          insertOrCopyCard("full");
+        } else if (ev.altKey && (ev.key === "g" || ev.key === "G")) {
+          if (LOCAL_MODE) {
+            ev.preventDefault();
+            grabDraftFromChat();
+          }
         } else if (ev.key === "Escape") {
           if (appState.generating && appState.abortCtrl) {
             appState.abortCtrl.abort();

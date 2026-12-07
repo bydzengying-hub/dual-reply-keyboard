@@ -13,7 +13,7 @@ const (
 	DefaultComprehensiveGuidance = "回应完整周全、条理清晰，涵盖对方关切点、必要说明与下一步建议，适合重要或复杂沟通"
 )
 
-// Config 与 Android 端 JevConfig JSON 字段兼容，并补充 Windows 便携版配置项。
+// Config 与 Android 端 JevConfig JSON 字段兼容，并包含 Windows 安装版/便携版配置项。
 type Config struct {
 	GenKind               string `json:"genKind"`
 	GenBase               string `json:"genBase"`
@@ -31,10 +31,16 @@ type Config struct {
 	Hotkey                string `json:"hotkey"`
 	AlwaysOnTop           bool   `json:"alwaysOnTop"`
 	AutoWatchClipboard    bool   `json:"autoWatchClipboard"`
+	DirectInsertMode      bool   `json:"directInsertMode"`
+	HideAfterInsert       bool   `json:"hideAfterInsert"`
 	Theme                 string `json:"theme"`
 }
 
 func DefaultConfig() Config {
+	return DefaultConfigForMode(false)
+}
+
+func DefaultConfigForMode(installed bool) Config {
 	return Config{
 		GenKind:               "openai",
 		GenBase:               "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -52,6 +58,8 @@ func DefaultConfig() Config {
 		Hotkey:                "alt+q",
 		AlwaysOnTop:           true,
 		AutoWatchClipboard:    false,
+		DirectInsertMode:      installed,
+		HideAfterInsert:       false,
 		Theme:                 "light",
 	}
 }
@@ -104,16 +112,31 @@ func NormalizeConfig(c Config) Config {
 	return c
 }
 
+func ResolveConfigPath(installed bool) string {
+	if installed {
+		if dir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(dir) != "" {
+			return filepath.Join(dir, "DualReply", "dualreply-config.json")
+		}
+	}
+	return filepath.Join(exeDirectory(), "dualreply-config.json")
+}
+
 type ConfigStore struct {
-	mu   sync.RWMutex
-	path string
-	cfg  Config
+	mu        sync.RWMutex
+	path      string
+	installed bool
+	cfg       Config
 }
 
 func NewConfigStore(path string) *ConfigStore {
+	return NewConfigStoreWithMode(path, false)
+}
+
+func NewConfigStoreWithMode(path string, installed bool) *ConfigStore {
 	s := &ConfigStore{
-		path: path,
-		cfg:  DefaultConfig(),
+		path:      path,
+		installed: installed,
+		cfg:       DefaultConfigForMode(installed),
 	}
 	_ = s.Load()
 	return s
@@ -140,8 +163,8 @@ func (s *ConfigStore) Load() error {
 		}
 		return err
 	}
-	// 以 DefaultConfig 为基底反序列化，避免旧 JSON 缺省 bool 字段变 false
-	cfg := DefaultConfig()
+	// 以对应运行模式的默认值为基底反序列化，避免旧 JSON 缺省 bool 字段丢失默认行为
+	cfg := DefaultConfigForMode(s.installed)
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return err
 	}

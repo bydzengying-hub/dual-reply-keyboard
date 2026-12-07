@@ -46,12 +46,13 @@
 
 ---
 
-## 💻 Windows 免安装双形态版（v1.0.0 · 公司电脑防拦截）
+## 💻 Windows 版（v1.1.0 · 安装包 / 免安装便携版）
 
-专为无管理员权限、安全策略严格的公司 Windows 电脑打造（不写注册表、不用全局键盘钩子，详看 [`windows/README.md`](windows/README.md)）：
+与手机版同源的中/英/匈三语极速流式内核，提供标准安装向导与免安装双形态（详看 [`windows/README.md`](windows/README.md)）：
 
-- **形态 A · 纯单文件零拦截 HTML（约 96 KB）**：[`win-dist/DualReply-Windows-Portable.html`](win-dist/DualReply-Windows-Portable.html) —— 无 `.exe/.dll/.bat`、无外部联网依赖，用 Edge / Chrome 双击即用或停靠侧边栏。
-- **形态 B · 绿色便携单文件 `.exe`**：[`win-dist/dual-reply-windows-v1.0.0-amd64.exe`](win-dist/dual-reply-windows-v1.0.0-amd64.exe) —— 纯 Go 单文件免安装，支持 **`Alt+Q`** 随时呼出并自动读剪贴板、窗口置顶、无 CORS 代理转发及公司 HTTP 代理。
+- **推荐主力 · 标准安装程序（2.3 MB）**：[`win-dist/DualReply-Windows-Setup-v1.1.0-amd64.exe`](win-dist/DualReply-Windows-Setup-v1.1.0-amd64.exe) —— 免管理员中文图形向导，自动建桌面/开始菜单/开机自启与控制面板卸载；开启**类输入法一键直填**，按 **`Alt+Q`** 锁定聊天窗、**`Alt+G`** 抓输入框草稿、**`Alt+1/2`** 直接填入（永不自动发送）。
+- **公司免安装 · 绿色便携 `.exe`（6.5 MB）**：[`win-dist/dual-reply-windows-v1.1.0-amd64.exe`](win-dist/dual-reply-windows-v1.1.0-amd64.exe) —— 不写注册表、不用全局键盘钩子，自带无 CORS 本地代理及企业 HTTP 代理设置。
+- **公司零拦截 · 纯单文件 HTML（104 KB）**：[`win-dist/DualReply-Windows-Portable.html`](win-dist/DualReply-Windows-Portable.html) —— 无 `.exe/.dll/.bat`、零外链请求，Edge / Chrome 双击即用，支持导出/导入 `dualreply-config.json` 配置互通。
 
 ---
 

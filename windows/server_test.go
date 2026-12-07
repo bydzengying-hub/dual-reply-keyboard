@@ -17,12 +17,19 @@ import (
 )
 
 type testBridge struct {
-	mu       sync.Mutex
-	clip     string
-	pinned   bool
-	activeHK string
-	shown    int
-	quitCnt  int
+	mu           sync.Mutex
+	clip         string
+	draft        string
+	pinned       bool
+	activeHK     string
+	targetTitle  string
+	autoStart    bool
+	installed    bool
+	lastInserted string
+	lastReplace  bool
+	lastHide     bool
+	shown        int
+	quitCnt      int
 }
 
 func (t *testBridge) ReadClipboard() (string, error) {
@@ -36,6 +43,35 @@ func (t *testBridge) WriteClipboard(text string) error {
 	defer t.mu.Unlock()
 	t.clip = text
 	return nil
+}
+
+func (t *testBridge) CaptureTargetWindow() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.targetTitle
+}
+
+func (t *testBridge) TargetWindowTitle() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.targetTitle
+}
+
+func (t *testBridge) InsertIntoTarget(text string, replaceAll bool, hideAfter bool) (bool, string, error) {
+	t.mu.Lock()
+	t.clip = text
+	t.lastInserted = text
+	t.lastReplace = replaceAll
+	t.lastHide = hideAfter
+	title := t.targetTitle
+	t.mu.Unlock()
+	return title != "", title, nil
+}
+
+func (t *testBridge) GrabDraftFromTarget() (string, string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.draft, t.targetTitle, nil
 }
 
 func (t *testBridge) ShowOrLaunchWindow(url string, pinned bool) error {
@@ -68,6 +104,19 @@ func (t *testBridge) ActiveHotkey() string {
 	return t.activeHK
 }
 
+func (t *testBridge) GetAutoStart() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.installed && t.autoStart
+}
+
+func (t *testBridge) SetAutoStart(enabled bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.autoStart = enabled
+	return nil
+}
+
 func (t *testBridge) Quit() {
 	t.mu.Lock()
 	t.quitCnt++
@@ -77,9 +126,9 @@ func (t *testBridge) Quit() {
 func newTestEnv(t *testing.T) (*AppServer, *testBridge, *ConfigStore) {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "dualreply-config.json")
-	store := NewConfigStore(cfgPath)
-	bridge := &testBridge{activeHK: "alt+q", pinned: true}
-	srv := NewAppServer(store, bridge, nil)
+	store := NewConfigStoreWithMode(cfgPath, false)
+	bridge := &testBridge{activeHK: "alt+q", pinned: true, targetTitle: "WhatsApp"}
+	srv := NewAppServerWithMode(store, bridge, false, nil)
 	srv.port = 17835
 	return srv, bridge, store
 }
@@ -335,12 +384,89 @@ func TestClipboardDedupAndSSEHotkeyBroadcast(t *testing.T) {
 		t.Fatalf("expected empty clipboard on self-copy dedup, got %+v", ev1)
 	}
 
-	// 3) 模拟用户在聊天框复制了对方新消息 -> TriggerHotkeyShow 应携带新文本
+	// 3) 模拟用户在聊天框复制了对方新消息 -> TriggerHotkeyShow 应携带新文本与目标窗口
 	_ = bridge.WriteClipboard("Szia! Holnap jó?")
 	srv.TriggerHotkeyShow()
 	ev2 := readNextSSEEvent(t, reader)
-	if ev2.Name != "hotkey" || !strings.Contains(ev2.Data, "Szia! Holnap jó?") {
-		t.Fatalf("expected incoming clipboard text in hotkey SSE, got %+v", ev2)
+	if ev2.Name != "hotkey" || !strings.Contains(ev2.Data, "Szia! Holnap jó?") || !strings.Contains(ev2.Data, `"targetWindow":"WhatsApp"`) {
+		t.Fatalf("expected incoming clipboard text and targetWindow in hotkey SSE, got %+v", ev2)
+	}
+}
+
+func TestInstalledModeInsertGrabDraftAndAutoStart(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "dualreply-config.json")
+	instStore := NewConfigStoreWithMode(cfgPath, true)
+	if !instStore.Get().DirectInsertMode {
+		t.Fatalf("installed mode should default DirectInsertMode to true")
+	}
+	portStore := NewConfigStoreWithMode(filepath.Join(t.TempDir(), "p.json"), false)
+	if portStore.Get().DirectInsertMode {
+		t.Fatalf("portable mode should default DirectInsertMode to false")
+	}
+
+	bridge := &testBridge{
+		activeHK:    "alt+q",
+		pinned:      true,
+		targetTitle: "微信",
+		draft:       "周五下午三点",
+		installed:   true,
+	}
+	srv := NewAppServerWithMode(instStore, bridge, true, nil)
+	srv.port = 17835
+	h := srv.Handler()
+
+	// 1) /api/info 验证 v1.1.0 与 installed 字段
+	infoReq := httptest.NewRequest(http.MethodGet, "/api/info", nil)
+	infoRec := httptest.NewRecorder()
+	h.ServeHTTP(infoRec, infoReq)
+	var info map[string]any
+	if err := json.Unmarshal(infoRec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info["version"] != "1.1.0" || info["mode"] != "installed" || info["installed"] != true || info["directInsertMode"] != true || info["targetWindow"] != "微信" {
+		t.Fatalf("unexpected v1.1.0 installed info: %+v", info)
+	}
+
+	// 2) /api/grab-draft 抓草稿
+	grabReq := httptest.NewRequest(http.MethodPost, "/api/grab-draft", strings.NewReader("{}"))
+	grabReq.Header.Set("X-DualReply-Token", srv.token)
+	grabRec := httptest.NewRecorder()
+	h.ServeHTTP(grabRec, grabReq)
+	if grabRec.Code != http.StatusOK || !strings.Contains(grabRec.Body.String(), "周五下午三点") {
+		t.Fatalf("grab-draft failed: %d %s", grabRec.Code, grabRec.Body.String())
+	}
+
+	// 3) /api/insert 直接填入目标窗并记录 lastCopy 防重触发
+	insReq := httptest.NewRequest(http.MethodPost, "/api/insert", strings.NewReader(`{"text":"周五下午三点方便通话吗？","replaceAll":true}`))
+	insReq.Header.Set("X-DualReply-Token", srv.token)
+	insRec := httptest.NewRecorder()
+	h.ServeHTTP(insRec, insReq)
+	if insRec.Code != http.StatusOK || !strings.Contains(insRec.Body.String(), `"inserted":true`) || !bridge.lastReplace || bridge.lastInserted != "周五下午三点方便通话吗？" {
+		t.Fatalf("insert failed: %d %s", insRec.Code, insRec.Body.String())
+	}
+	srv.mu.Lock()
+	lc := srv.lastCopy
+	srv.mu.Unlock()
+	if lc != "周五下午三点方便通话吗？" {
+		t.Fatalf("expected lastCopy recorded, got %q", lc)
+	}
+
+	// 4) /api/autostart 仅安装模式允许，便携模式拒绝
+	autoReq := httptest.NewRequest(http.MethodPost, "/api/autostart", strings.NewReader(`{"enabled":true}`))
+	autoReq.Header.Set("X-DualReply-Token", srv.token)
+	autoRec := httptest.NewRecorder()
+	h.ServeHTTP(autoRec, autoReq)
+	if autoRec.Code != http.StatusOK || !bridge.GetAutoStart() {
+		t.Fatalf("autostart enable failed: %d %s", autoRec.Code, autoRec.Body.String())
+	}
+
+	portableSrv, _, _ := newTestEnv(t)
+	pAutoReq := httptest.NewRequest(http.MethodPost, "/api/autostart", strings.NewReader(`{"enabled":true}`))
+	pAutoReq.Header.Set("X-DualReply-Token", portableSrv.token)
+	pAutoRec := httptest.NewRecorder()
+	portableSrv.Handler().ServeHTTP(pAutoRec, pAutoReq)
+	if pAutoRec.Code != http.StatusBadRequest {
+		t.Fatalf("portable autostart should return 400, got %d", pAutoRec.Code)
 	}
 }
 

@@ -18,6 +18,7 @@ var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
 
 	procCreateMutexW               = kernel32.NewProc("CreateMutexW")
 	procCloseHandle                = kernel32.NewProc("CloseHandle")
@@ -56,6 +57,11 @@ var (
 	procTrackPopupMenu             = user32.NewProc("TrackPopupMenu")
 	procGetCursorPos               = user32.NewProc("GetCursorPos")
 	procSetForegroundWindow        = user32.NewProc("SetForegroundWindow")
+	procGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
+	procIsWindow                   = user32.NewProc("IsWindow")
+	procGetClassNameW              = user32.NewProc("GetClassNameW")
+	procGetAsyncKeyState           = user32.NewProc("GetAsyncKeyState")
+	procSendInput                  = user32.NewProc("SendInput")
 	procEnumWindows                = user32.NewProc("EnumWindows")
 	procIsWindowVisible            = user32.NewProc("IsWindowVisible")
 	procGetWindowTextLengthW       = user32.NewProc("GetWindowTextLengthW")
@@ -64,6 +70,13 @@ var (
 	procIsIconic                   = user32.NewProc("IsIconic")
 	procSetWindowPos               = user32.NewProc("SetWindowPos")
 	procShellNotifyIconW           = shell32.NewProc("Shell_NotifyIconW")
+
+	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
+	procRegCreateKeyExW  = advapi32.NewProc("RegCreateKeyExW")
+	procRegQueryValueExW = advapi32.NewProc("RegQueryValueExW")
+	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
+	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
+	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
 )
 
 const (
@@ -75,7 +88,6 @@ const (
 	wmDestroy         = 0x0002
 	wmClose           = 0x0010
 	wmNull            = 0x0000
-	wmCommand         = 0x0111
 	wmHotkey          = 0x0312
 	wmClipboardUpdate = 0x031D
 	wmLButtonUp       = 0x0202
@@ -107,22 +119,41 @@ const (
 	tpmBottomAlign = 0x0020
 	tpmReturnCmd   = 0x0100
 
-	swShow    = 5
-	swRestore = 9
+	swShow     = 5
+	swMinimize = 6
+	swRestore  = 9
 
 	swpNoSize     = 0x0001
 	swpNoMove     = 0x0002
 	swpShowWindow = 0x0040
 
-	hwndTopmost   = ^uintptr(0) // (HWND)-1
-	hwndNoTopmost = ^uintptr(1) // (HWND)-2
+	hwndTopmost    = ^uintptr(0) // (HWND)-1
+	hwndNoTopmost  = ^uintptr(1) // (HWND)-2
 	idiApplication = 32512
 
-	menuOpen       = 1001
-	menuTogglePin  = 1002
-	menuToggleClip = 1003
-	menuExternal   = 1004
-	menuExit       = 1005
+	inputKeyboard = 1
+	keyeventfKeyup = 0x0002
+	vkShift       = 0x10
+	vkControl     = 0x11
+	vkMenu        = 0x12
+	vkA           = 0x41
+	vkC           = 0x43
+	vkV           = 0x56
+
+	hkeyCurrentUser = uintptr(0x80000001)
+	keyRead         = 0x20019
+	keySetValue     = 0x0002
+	regSZ           = 1
+
+	runRegSubKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+	runRegVal    = "DualReply"
+
+	menuOpen          = 1001
+	menuTogglePin     = 1002
+	menuToggleClip    = 1003
+	menuExternal      = 1004
+	menuToggleAuto    = 1005
+	menuExit          = 1006
 )
 
 type wndClassExW struct {
@@ -179,12 +210,33 @@ type notifyIconDataW struct {
 	hBalloonIcon      uintptr
 }
 
+type keybdInput struct {
+	wVk         uint16
+	wScan       uint16
+	dwFlags     uint32
+	time        uint32
+	_pad        uint32
+	dwExtraInfo uintptr
+}
+
+type winInput struct {
+	inputType uint32
+	_pad      uint32
+	ki        keybdInput
+	_unionPad [8]byte
+}
+
 var (
 	globalBridgeMu sync.RWMutex
 	globalBridge   *windowsBridge
 
-	globalEnumMu     sync.Mutex
-	globalFoundHWND  uintptr
+	globalEnumMu    sync.Mutex
+	globalFoundHWND uintptr
+
+	globalTargetEnumMu    sync.Mutex
+	globalTargetHWND      uintptr
+	globalTargetTitle     string
+	globalIgnoreTrayHWND  uintptr
 
 	wndProcCallback = syscall.NewCallback(func(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		globalBridgeMu.RLock()
@@ -202,23 +254,72 @@ var (
 		if vis == 0 {
 			return 1
 		}
-		length, _, _ := procGetWindowTextLengthW.Call(hwnd)
-		if length <= 0 || length > 512 {
-			return 1
-		}
-		buf := make([]uint16, length+1)
-		n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		if n == 0 {
-			return 1
-		}
-		title := syscall.UTF16ToString(buf[:n])
+		title := getWindowTitle(hwnd)
 		if strings.Contains(title, appTitle) {
 			globalFoundHWND = hwnd
 			return 0
 		}
 		return 1
 	})
+
+	enumTargetCallback = syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+		if hwnd == 0 || hwnd == globalIgnoreTrayHWND {
+			return 1
+		}
+		vis, _, _ := procIsWindowVisible.Call(hwnd)
+		if vis == 0 {
+			return 1
+		}
+		iconic, _, _ := procIsIconic.Call(hwnd)
+		if iconic != 0 {
+			return 1
+		}
+		title, ok := isEligibleTargetWindow(hwnd)
+		if !ok {
+			return 1
+		}
+		globalTargetHWND = hwnd
+		globalTargetTitle = title
+		return 0
+	})
 )
+
+func getWindowTitle(hwnd uintptr) string {
+	length, _, _ := procGetWindowTextLengthW.Call(hwnd)
+	if length <= 0 || length > 512 {
+		return ""
+	}
+	buf := make([]uint16, length+1)
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf[:n]))
+}
+
+func getWindowClass(hwnd uintptr) string {
+	var buf [128]uint16
+	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:n])
+}
+
+func isEligibleTargetWindow(hwnd uintptr) (string, bool) {
+	cls := getWindowClass(hwnd)
+	switch cls {
+	case "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+		"Progman", "WorkerW", "TaskListThumbnailWnd", "Windows.UI.Core.CoreWindow",
+		"DualReplyHiddenTrayWindow":
+		return "", false
+	}
+	title := getWindowTitle(hwnd)
+	if title == "" || strings.Contains(title, appTitle) || strings.Contains(title, "DualReplyHiddenTray") {
+		return "", false
+	}
+	return title, true
+}
 
 func acquireSingleInstance() (func(), bool) {
 	namePtr, err := syscall.UTF16PtrFromString("Local\\DualReplyWindowsPortableMutex_v1")
@@ -239,21 +340,26 @@ func acquireSingleInstance() (func(), bool) {
 }
 
 type windowsBridge struct {
-	store       *ConfigStore
-	onEvent     func(kind string)
-	mu          sync.Mutex
-	hwnd        uintptr
-	hIcon       uintptr
-	customIcon  bool
-	activeHK    string
-	desiredHK   string
-	currentURL  string
-	launching   bool
+	store         *ConfigStore
+	installed     bool
+	onEvent       func(kind string)
+	mu            sync.Mutex
+	hwnd          uintptr
+	hIcon         uintptr
+	customIcon    bool
+	activeHK      string
+	desiredHK     string
+	currentURL    string
+	launching     bool
+	targetHWND    uintptr
+	targetTitle   string
+	suppressUntil time.Time
 }
 
-func newPlatformBridge(store *ConfigStore, onEvent func(kind string)) PlatformBridge {
+func newPlatformBridge(store *ConfigStore, installed bool, onEvent func(kind string)) PlatformBridge {
 	b := &windowsBridge{
 		store:     store,
+		installed: installed,
 		onEvent:   onEvent,
 		activeHK:  store.Get().Hotkey,
 		desiredHK: store.Get().Hotkey,
@@ -284,7 +390,6 @@ func utf16Copy(dst []uint16, s string) {
 }
 
 func createIndigoTrayIcon() (uintptr, bool) {
-	// 16x16 32bpp BGRA + 1bpp AND mask，在浅/深色任务栏均保持清晰对比
 	const w, h = 16, 16
 	xorBits := make([]byte, w*h*4)
 	andBits := make([]byte, (w/8)*h)
@@ -294,7 +399,6 @@ func createIndigoTrayIcon() (uintptr, bool) {
 			isBorder := x == 0 || y == 0 || x == w-1 || y == h-1
 			isCenterBar := (x >= 4 && x <= 6 && y >= 4 && y <= 11) || (x >= 9 && x <= 11 && y >= 4 && y <= 11)
 			if isCenterBar {
-				// 白色「双」简笔竖条
 				xorBits[idx+0] = 0xFF
 				xorBits[idx+1] = 0xFF
 				xorBits[idx+2] = 0xFF
@@ -305,7 +409,6 @@ func createIndigoTrayIcon() (uintptr, bool) {
 				xorBits[idx+2] = 0x45
 				xorBits[idx+3] = 0xFF
 			} else {
-				// #5C5CD6 in BGRA -> B=0xD6, G=0x5C, R=0x5C
 				xorBits[idx+0] = 0xD6
 				xorBits[idx+1] = 0x5C
 				xorBits[idx+2] = 0x5C
@@ -360,7 +463,6 @@ func (b *windowsBridge) registerHotkeyOnWindow(hwnd uintptr, spec string) string
 		b.mu.Unlock()
 		return spec
 	}
-	// 若默认 Alt+Q 被其它软件占用，自动退避到 Ctrl+Shift+R
 	if strings.EqualFold(spec, "alt+q") {
 		fMods, fVk, _ := parseHotkeySpec("ctrl+shift+r")
 		ok2, _, _ := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(fMods), uintptr(fVk))
@@ -473,6 +575,14 @@ func (b *windowsBridge) showTrayMenu(hwnd uintptr) {
 	}
 	addItem(clipFlags, menuToggleClip, "复制后自动填框生成")
 
+	if b.installed {
+		autoFlags := uintptr(mfString)
+		if b.GetAutoStart() {
+			autoFlags |= mfChecked
+		}
+		addItem(autoFlags, menuToggleAuto, "开机自动启动")
+	}
+
 	addItem(mfString, menuExternal, "在默认浏览器标签页打开")
 	addItem(mfSeparator, 0, "")
 	addItem(mfString, menuExit, "退出双版回信")
@@ -504,6 +614,10 @@ func (b *windowsBridge) showTrayMenu(hwnd uintptr) {
 		if b.onEvent != nil {
 			go b.onEvent("toggle_watch")
 		}
+	case menuToggleAuto:
+		if b.onEvent != nil {
+			go b.onEvent("toggle_autostart")
+		}
 	case menuExternal:
 		b.mu.Lock()
 		u := b.currentURL
@@ -527,7 +641,10 @@ func (b *windowsBridge) handleMessage(hwnd uintptr, msg uint32, wParam, lParam u
 		}
 		return 0
 	case wmClipboardUpdate:
-		if b.onEvent != nil {
+		b.mu.Lock()
+		suppressed := time.Now().Before(b.suppressUntil)
+		b.mu.Unlock()
+		if !suppressed && b.onEvent != nil {
 			go b.onEvent("clipboard")
 		}
 		return 0
@@ -592,6 +709,279 @@ func findAppWindowHWND() uintptr {
 	globalFoundHWND = 0
 	_, _, _ = procEnumWindows.Call(enumWindowsCallback, 0)
 	return globalFoundHWND
+}
+
+func (b *windowsBridge) findRecentExternalWindow() (uintptr, string) {
+	b.mu.Lock()
+	trayHWND := b.hwnd
+	b.mu.Unlock()
+
+	globalTargetEnumMu.Lock()
+	defer globalTargetEnumMu.Unlock()
+	globalTargetHWND = 0
+	globalTargetTitle = ""
+	globalIgnoreTrayHWND = trayHWND
+	_, _, _ = procEnumWindows.Call(enumTargetCallback, 0)
+	return globalTargetHWND, globalTargetTitle
+}
+
+func (b *windowsBridge) CaptureTargetWindow() string {
+	fg, _, _ := procGetForegroundWindow.Call()
+	var hwnd uintptr
+	var title string
+	if fg != 0 {
+		if t, ok := isEligibleTargetWindow(fg); ok {
+			hwnd = fg
+			title = t
+		}
+	}
+	if hwnd == 0 {
+		hwnd, title = b.findRecentExternalWindow()
+	}
+	if hwnd != 0 {
+		b.mu.Lock()
+		b.targetHWND = hwnd
+		b.targetTitle = title
+		b.mu.Unlock()
+		return title
+	}
+	return b.TargetWindowTitle()
+}
+
+func (b *windowsBridge) TargetWindowTitle() string {
+	b.mu.Lock()
+	hwnd := b.targetHWND
+	title := b.targetTitle
+	b.mu.Unlock()
+	if hwnd == 0 {
+		return ""
+	}
+	valid, _, _ := procIsWindow.Call(hwnd)
+	if valid == 0 {
+		return ""
+	}
+	if cur := getWindowTitle(hwnd); cur != "" {
+		return cur
+	}
+	return title
+}
+
+func (b *windowsBridge) resolveTargetHWND() (uintptr, string) {
+	b.mu.Lock()
+	hwnd := b.targetHWND
+	title := b.targetTitle
+	b.mu.Unlock()
+	if hwnd != 0 {
+		valid, _, _ := procIsWindow.Call(hwnd)
+		if valid != 0 {
+			if cur := getWindowTitle(hwnd); cur != "" {
+				title = cur
+			}
+			return hwnd, title
+		}
+	}
+	hwnd, title = b.findRecentExternalWindow()
+	if hwnd != 0 {
+		b.mu.Lock()
+		b.targetHWND = hwnd
+		b.targetTitle = title
+		b.mu.Unlock()
+	}
+	return hwnd, title
+}
+
+func isKeyDown(vk uint16) bool {
+	state, _, _ := procGetAsyncKeyState.Call(uintptr(vk))
+	return (uint16(state) & 0x8000) != 0
+}
+
+func waitModifiersReleased() {
+	for i := 0; i < 18; i++ {
+		if !isKeyDown(vkMenu) && !isKeyDown(vkControl) && !isKeyDown(vkShift) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func sendCtrlChord(vk uint16) {
+	var inputs [4]winInput
+	inputs[0] = winInput{
+		inputType: inputKeyboard,
+		ki:        keybdInput{wVk: vkControl},
+	}
+	inputs[1] = winInput{
+		inputType: inputKeyboard,
+		ki:        keybdInput{wVk: vk},
+	}
+	inputs[2] = winInput{
+		inputType: inputKeyboard,
+		ki:        keybdInput{wVk: vk, dwFlags: keyeventfKeyup},
+	}
+	inputs[3] = winInput{
+		inputType: inputKeyboard,
+		ki:        keybdInput{wVk: vkControl, dwFlags: keyeventfKeyup},
+	}
+	_, _, _ = procSendInput.Call(4, uintptr(unsafe.Pointer(&inputs[0])), unsafe.Sizeof(inputs[0]))
+}
+
+func activateTargetHWND(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
+	if iconic != 0 {
+		_, _, _ = procShowWindow.Call(hwnd, swRestore)
+	} else {
+		_, _, _ = procShowWindow.Call(hwnd, swShow)
+	}
+	_, _, _ = procSetForegroundWindow.Call(hwnd)
+}
+
+func (b *windowsBridge) InsertIntoTarget(text string, replaceAll bool, hideAfter bool) (bool, string, error) {
+	b.mu.Lock()
+	b.suppressUntil = time.Now().Add(350 * time.Millisecond)
+	b.mu.Unlock()
+
+	if err := b.WriteClipboard(text); err != nil {
+		return false, "", err
+	}
+
+	targetHWND, targetTitle := b.resolveTargetHWND()
+	if targetHWND == 0 {
+		return false, "", nil
+	}
+
+	waitModifiersReleased()
+
+	if hideAfter {
+		if appHwnd := findAppWindowHWND(); appHwnd != 0 {
+			_, _, _ = procShowWindow.Call(appHwnd, swMinimize)
+		}
+	}
+
+	activateTargetHWND(targetHWND)
+	time.Sleep(95 * time.Millisecond)
+
+	if replaceAll {
+		sendCtrlChord(vkA)
+		time.Sleep(45 * time.Millisecond)
+	}
+	sendCtrlChord(vkV)
+	return true, targetTitle, nil
+}
+
+func (b *windowsBridge) GrabDraftFromTarget() (string, string, error) {
+	targetHWND, targetTitle := b.resolveTargetHWND()
+	if targetHWND == 0 {
+		return "", "", errors.New("未找到聊天窗口：请先点一下微信/WhatsApp/Teams 输入框，再按快捷键呼出")
+	}
+
+	savedClip, _ := b.ReadClipboard()
+
+	b.mu.Lock()
+	b.suppressUntil = time.Now().Add(900 * time.Millisecond)
+	url := b.currentURL
+	b.mu.Unlock()
+
+	waitModifiersReleased()
+	_ = b.WriteClipboard("")
+	activateTargetHWND(targetHWND)
+	time.Sleep(95 * time.Millisecond)
+
+	sendCtrlChord(vkA)
+	time.Sleep(45 * time.Millisecond)
+	sendCtrlChord(vkC)
+	time.Sleep(120 * time.Millisecond)
+
+	grabbed, _ := b.ReadClipboard()
+	grabbed = strings.TrimSpace(grabbed)
+
+	if savedClip != "" {
+		_ = b.WriteClipboard(savedClip)
+	}
+
+	if url != "" {
+		_ = b.ShowOrLaunchWindow(url, b.store.Get().AlwaysOnTop)
+	}
+	return grabbed, targetTitle, nil
+}
+
+func (b *windowsBridge) GetAutoStart() bool {
+	if !b.installed {
+		return false
+	}
+	subKey, _ := syscall.UTF16PtrFromString(runRegSubKey)
+	valName, _ := syscall.UTF16PtrFromString(runRegVal)
+
+	var hKey uintptr
+	ret, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(subKey)), 0, keyRead, uintptr(unsafe.Pointer(&hKey)))
+	if ret != 0 || hKey == 0 {
+		return false
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	var typ uint32
+	var size uint32
+	ret, _, _ = procRegQueryValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(valName)),
+		0,
+		uintptr(unsafe.Pointer(&typ)),
+		0,
+		uintptr(unsafe.Pointer(&size)),
+	)
+	return ret == 0 && size > 0
+}
+
+func (b *windowsBridge) SetAutoStart(enabled bool) error {
+	if !b.installed {
+		return errors.New("便携模式不修改注册表自启项")
+	}
+	subKey, _ := syscall.UTF16PtrFromString(runRegSubKey)
+	valName, _ := syscall.UTF16PtrFromString(runRegVal)
+
+	var hKey uintptr
+	ret, _, _ := procRegCreateKeyExW.Call(
+		hkeyCurrentUser,
+		uintptr(unsafe.Pointer(subKey)),
+		0, 0, 0,
+		keySetValue|keyRead,
+		0,
+		uintptr(unsafe.Pointer(&hKey)),
+		0,
+	)
+	if ret != 0 || hKey == 0 {
+		return errors.New("打开注册表 Run 键失败")
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	if !enabled {
+		_, _, _ = procRegDeleteValueW.Call(hKey, uintptr(unsafe.Pointer(valName)))
+		return nil
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmdVal := `"` + exePath + `" --installed`
+	u16, err := syscall.UTF16FromString(cmdVal)
+	if err != nil {
+		return err
+	}
+	ret, _, _ = procRegSetValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(valName)),
+		0,
+		regSZ,
+		uintptr(unsafe.Pointer(&u16[0])),
+		uintptr(len(u16)*2),
+	)
+	if ret != 0 {
+		return errors.New("写入开机自启注册表失败")
+	}
+	return nil
 }
 
 func applyTopmostToHWND(hwnd uintptr, pinned bool) {

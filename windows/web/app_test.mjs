@@ -239,7 +239,7 @@ test("Prompt builders include auto-language rule and deduplicate identical draft
   assert.match(pDual, /===FULL===/);
 });
 
-test("normalizeConfig keeps compatibility with Android JevConfig JSON", () => {
+test("normalizeConfig keeps compatibility with Android JevConfig JSON and Windows options", () => {
   const c = core.normalizeConfig({
     genKind: "anthropic",
     genBase: "https://api.anthropic.com",
@@ -248,13 +248,21 @@ test("normalizeConfig keeps compatibility with Android JevConfig JSON", () => {
     defaultStyle: "warm",
     defaultLanguage: "hu",
     fastMode: false,
-    showChinesePreview: true
+    showChinesePreview: true,
+    directInsertMode: true,
+    hideAfterInsert: true
   });
   assert.equal(c.genKind, "anthropic");
   assert.equal(c.defaultStyle, "warm");
   assert.equal(c.defaultLanguage, "hu");
   assert.equal(c.fastMode, false);
   assert.equal(c.showChinesePreview, true);
+  assert.equal(c.directInsertMode, true);
+  assert.equal(c.hideAfterInsert, true);
   assert.equal(c.hotkey, "alt+q");
   assert.equal(c.alwaysOnTop, true);
+
+  const def = core.normalizeConfig({});
+  assert.equal(def.directInsertMode, false);
+  assert.equal(def.hideAfterInsert, false);
 });

@@ -21,20 +21,25 @@ var embeddedAppHTML string
 const (
 	appTitle       = "双版回信 Windows"
 	preferredPort  = 17835
-	appVersion     = "1.0.0"
+	appVersion     = "1.1.0"
 	portMarkerName = "dualreply-win.port"
 )
 
-// PlatformBridge 抽象桌面系统能力：剪贴板读写、窗口置顶/唤起、快捷键注册及退出，
-// 在 Windows 上由 win32_windows.go 实现，非 Windows 平台由 win32_stub.go 提供安全桩。
+// PlatformBridge 抽象桌面系统能力：剪贴板读写、目标聊天窗捕获与直填、窗口置顶/唤起、快捷键注册、开机自启与退出。
 type PlatformBridge interface {
 	ReadClipboard() (string, error)
 	WriteClipboard(text string) error
+	CaptureTargetWindow() string
+	TargetWindowTitle() string
+	InsertIntoTarget(text string, replaceAll bool, hideAfter bool) (bool, string, error)
+	GrabDraftFromTarget() (string, string, error)
 	ShowOrLaunchWindow(url string, pinned bool) error
 	OpenExternalBrowser(url string) error
 	ApplyTopmost(pinned bool) error
 	UpdateHotkey(spec string) (string, error)
 	ActiveHotkey() string
+	GetAutoStart() bool
+	SetAutoStart(enabled bool) error
 	Quit()
 }
 
@@ -44,16 +49,17 @@ type sseEvent struct {
 }
 
 type AppServer struct {
-	store    *ConfigStore
-	bridge   PlatformBridge
-	token    string
-	port     int
-	rawHTML  string
-	mu       sync.Mutex
-	clients  map[chan sseEvent]struct{}
-	lastCopy string
-	quitOnce sync.Once
-	onQuit   func()
+	store     *ConfigStore
+	bridge    PlatformBridge
+	installed bool
+	token     string
+	port      int
+	rawHTML   string
+	mu        sync.Mutex
+	clients   map[chan sseEvent]struct{}
+	lastCopy  string
+	quitOnce  sync.Once
+	onQuit    func()
 }
 
 func randomToken() string {
@@ -65,13 +71,18 @@ func randomToken() string {
 }
 
 func NewAppServer(store *ConfigStore, bridge PlatformBridge, onQuit func()) *AppServer {
+	return NewAppServerWithMode(store, bridge, false, onQuit)
+}
+
+func NewAppServerWithMode(store *ConfigStore, bridge PlatformBridge, installed bool, onQuit func()) *AppServer {
 	return &AppServer{
-		store:   store,
-		bridge:  bridge,
-		token:   randomToken(),
-		rawHTML: embeddedAppHTML,
-		clients: make(map[chan sseEvent]struct{}),
-		onQuit:  onQuit,
+		store:     store,
+		bridge:    bridge,
+		installed: installed,
+		token:     randomToken(),
+		rawHTML:   embeddedAppHTML,
+		clients:   make(map[chan sseEvent]struct{}),
+		onQuit:    onQuit,
 	}
 }
 
@@ -81,6 +92,9 @@ func (s *AppServer) Handler() http.Handler {
 	mux.HandleFunc("/api/info", s.handleInfo)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/clipboard", s.handleClipboard)
+	mux.HandleFunc("/api/insert", s.handleInsert)
+	mux.HandleFunc("/api/grab-draft", s.handleGrabDraft)
+	mux.HandleFunc("/api/autostart", s.handleAutoStart)
 	mux.HandleFunc("/api/pin", s.handlePin)
 	mux.HandleFunc("/api/proxy", s.handleProxy)
 	mux.HandleFunc("/api/events", s.handleEvents)
@@ -145,17 +159,31 @@ func (s *AppServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 func (s *AppServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := s.store.Get()
 	activeHK := cfg.Hotkey
+	targetTitle := ""
+	autoStart := false
 	if s.bridge != nil {
 		if cur := s.bridge.ActiveHotkey(); cur != "" {
 			activeHK = cur
 		}
+		targetTitle = s.bridge.TargetWindowTitle()
+		if s.installed {
+			autoStart = s.bridge.GetAutoStart()
+		}
+	}
+	mode := "exe"
+	if s.installed {
+		mode = "installed"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"mode":    "exe",
-		"version": appVersion,
-		"hotkey":  activeHK,
-		"pinned":  cfg.AlwaysOnTop,
-		"port":    s.port,
+		"mode":             mode,
+		"installed":        s.installed,
+		"version":          appVersion,
+		"hotkey":           activeHK,
+		"pinned":           cfg.AlwaysOnTop,
+		"directInsertMode": cfg.DirectInsertMode,
+		"targetWindow":     targetTitle,
+		"autoStart":        autoStart,
+		"port":             s.port,
 	})
 }
 
@@ -224,6 +252,115 @@ func (s *AppServer) handleClipboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *AppServer) handleInsert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.bridge == nil {
+		http.Error(w, "bridge unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var payload struct {
+		Text       string `json:"text"`
+		ReplaceAll bool   `json:"replaceAll"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	clean := strings.TrimSpace(payload.Text)
+	if clean == "" {
+		http.Error(w, "empty text", http.StatusBadRequest)
+		return
+	}
+
+	// 记录刚复制的正文，防止剪贴板监听重新拿它当对方消息触发
+	s.mu.Lock()
+	s.lastCopy = clean
+	s.mu.Unlock()
+
+	cfg := s.store.Get()
+	inserted, targetTitle, err := s.bridge.InsertIntoTarget(payload.Text, payload.ReplaceAll, cfg.HideAfterInsert)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	msg := "已复制到剪贴板，请切回聊天框 Ctrl+V 粘贴"
+	if inserted {
+		if targetTitle != "" {
+			msg = fmt.Sprintf("已填入「%s」，请核对后手动按发送", targetTitle)
+		} else {
+			msg = "已填入上一聊天窗口，请核对后手动按发送"
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"inserted":     inserted,
+		"targetWindow": targetTitle,
+		"message":      msg,
+	})
+}
+
+func (s *AppServer) handleGrabDraft(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.bridge == nil {
+		http.Error(w, "bridge unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	draft, targetTitle, err := s.bridge.GrabDraftFromTarget()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"draft":        draft,
+		"targetWindow": targetTitle,
+	})
+}
+
+func (s *AppServer) handleAutoStart(w http.ResponseWriter, r *http.Request) {
+	if !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !s.installed || s.bridge == nil {
+		http.Error(w, "autostart is only available in installed mode", http.StatusBadRequest)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]bool{"enabled": s.bridge.GetAutoStart()})
+	case http.MethodPost:
+		var payload struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		if err := s.bridge.SetAutoStart(payload.Enabled); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"enabled": s.bridge.GetAutoStart()})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -356,7 +493,10 @@ func (s *AppServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 func (s *AppServer) TriggerHotkeyShow() {
 	cfg := s.store.Get()
 	clip := ""
+	targetTitle := ""
 	if s.bridge != nil {
+		// 先于弹窗切前台捕获当前聊天窗口句柄，再呼出双版回信小窗
+		targetTitle = s.bridge.CaptureTargetWindow()
 		_ = s.bridge.ShowOrLaunchWindow(s.URL(), cfg.AlwaysOnTop)
 		if txt, err := s.bridge.ReadClipboard(); err == nil {
 			clip = strings.TrimSpace(txt)
@@ -368,7 +508,10 @@ func (s *AppServer) TriggerHotkeyShow() {
 	if clip != "" && clip == last {
 		clip = ""
 	}
-	b, _ := json.Marshal(map[string]string{"clipboard": clip})
+	b, _ := json.Marshal(map[string]string{
+		"clipboard":    clip,
+		"targetWindow": targetTitle,
+	})
 	s.Broadcast("hotkey", string(b))
 }
 
@@ -416,6 +559,16 @@ func exeDirectory() string {
 	return filepath.Dir(exe)
 }
 
+func isInstalledMode() bool {
+	for _, arg := range os.Args[1:] {
+		if strings.EqualFold(strings.TrimSpace(arg), "--installed") {
+			return true
+		}
+	}
+	_, err := os.Stat(filepath.Join(exeDirectory(), ".installed"))
+	return err == nil
+}
+
 func notifyExistingInstance() bool {
 	markerPath := filepath.Join(os.TempDir(), portMarkerName)
 	portStr := ""
@@ -442,8 +595,9 @@ func main() {
 	}
 	defer releaseLock()
 
-	cfgPath := filepath.Join(exeDirectory(), "dualreply-config.json")
-	store := NewConfigStore(cfgPath)
+	installed := isInstalledMode()
+	cfgPath := ResolveConfigPath(installed)
+	store := NewConfigStoreWithMode(cfgPath, installed)
 
 	ln, port, err := listenLocalServer()
 	if err != nil {
@@ -454,7 +608,7 @@ func main() {
 	defer os.Remove(markerPath)
 
 	var srv *AppServer
-	bridge := newPlatformBridge(store, func(eventKind string) {
+	bridge := newPlatformBridge(store, installed, func(eventKind string) {
 		if srv == nil {
 			return
 		}
@@ -476,10 +630,14 @@ func main() {
 			cfg := store.Get()
 			cfg.AutoWatchClipboard = !cfg.AutoWatchClipboard
 			_, _ = store.Save(cfg)
+		case "toggle_autostart":
+			if installed && srv.bridge != nil {
+				_ = srv.bridge.SetAutoStart(!srv.bridge.GetAutoStart())
+			}
 		}
 	})
 
-	srv = NewAppServer(store, bridge, func() {
+	srv = NewAppServerWithMode(store, bridge, installed, func() {
 		os.Exit(0)
 	})
 	srv.port = port
@@ -494,6 +652,7 @@ func main() {
 
 	go func() {
 		time.Sleep(180 * time.Millisecond)
+		_ = bridge.CaptureTargetWindow()
 		_ = bridge.ShowOrLaunchWindow(srv.URL(), store.Get().AlwaysOnTop)
 	}()
 
