@@ -1,0 +1,378 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type testBridge struct {
+	mu       sync.Mutex
+	clip     string
+	pinned   bool
+	activeHK string
+	shown    int
+	quitCnt  int
+}
+
+func (t *testBridge) ReadClipboard() (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.clip, nil
+}
+
+func (t *testBridge) WriteClipboard(text string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.clip = text
+	return nil
+}
+
+func (t *testBridge) ShowOrLaunchWindow(url string, pinned bool) error {
+	t.mu.Lock()
+	t.shown++
+	t.pinned = pinned
+	t.mu.Unlock()
+	return nil
+}
+
+func (t *testBridge) OpenExternalBrowser(url string) error { return nil }
+
+func (t *testBridge) ApplyTopmost(pinned bool) error {
+	t.mu.Lock()
+	t.pinned = pinned
+	t.mu.Unlock()
+	return nil
+}
+
+func (t *testBridge) UpdateHotkey(spec string) (string, error) {
+	t.mu.Lock()
+	t.activeHK = spec
+	t.mu.Unlock()
+	return spec, nil
+}
+
+func (t *testBridge) ActiveHotkey() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.activeHK
+}
+
+func (t *testBridge) Quit() {
+	t.mu.Lock()
+	t.quitCnt++
+	t.mu.Unlock()
+}
+
+func newTestEnv(t *testing.T) (*AppServer, *testBridge, *ConfigStore) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "dualreply-config.json")
+	store := NewConfigStore(cfgPath)
+	bridge := &testBridge{activeHK: "alt+q", pinned: true}
+	srv := NewAppServer(store, bridge, nil)
+	srv.port = 17835
+	return srv, bridge, store
+}
+
+func TestConfigStoreDefaultsSaveReloadAndMerge(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dualreply-config.json")
+
+	s1 := NewConfigStore(path)
+	def := s1.Get()
+	if def.GenModel != "gemini-3.5-flash-lite" || def.Hotkey != "alt+q" || !def.AlwaysOnTop || !def.FastMode {
+		t.Fatalf("unexpected defaults: %+v", def)
+	}
+
+	def.GenKey = "sk-test-1234"
+	def.HTTPProxy = "http://127.0.0.1:7890"
+	def.AutoWatchClipboard = true
+	if _, err := s1.Save(def); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	s2 := NewConfigStore(path)
+	loaded := s2.Get()
+	if loaded.GenKey != "sk-test-1234" || loaded.HTTPProxy != "http://127.0.0.1:7890" || !loaded.AutoWatchClipboard {
+		t.Fatalf("reload mismatch: %+v", loaded)
+	}
+
+	// 验证不完整的 Android JSON 仍合并默认 Windows 字段
+	partial := `{"genKind":"anthropic","genBase":"https://api.anthropic.com","genModel":"claude-3-5-haiku-latest"}`
+	if err := writeTestFile(path, partial); err != nil {
+		t.Fatal(err)
+	}
+	s3 := NewConfigStore(path)
+	merged := s3.Get()
+	if merged.GenKind != "anthropic" || !merged.FastMode || !merged.AlwaysOnTop || merged.Hotkey != "alt+q" {
+		t.Fatalf("partial merge failed: %+v", merged)
+	}
+}
+
+func TestIndexAndInfoEndpoints(t *testing.T) {
+	srv, _, _ := newTestEnv(t)
+	h := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17835/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "window.__DUALREPLY_LOCAL__=true") || !strings.Contains(body, srv.token) {
+		t.Fatalf("expected injected runtime variables in index html")
+	}
+
+	// 非环回 Host 应拒绝
+	badHostReq := httptest.NewRequest(http.MethodGet, "http://evil.example.com/", nil)
+	badHostRec := httptest.NewRecorder()
+	h.ServeHTTP(badHostRec, badHostReq)
+	if badHostRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback host, got %d", badHostRec.Code)
+	}
+
+	infoReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17835/api/info", nil)
+	infoRec := httptest.NewRecorder()
+	h.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/info status = %d", infoRec.Code)
+	}
+	var info map[string]any
+	if err := json.Unmarshal(infoRec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info["mode"] != "exe" || info["hotkey"] != "alt+q" {
+		t.Fatalf("unexpected info: %+v", info)
+	}
+}
+
+func TestTokenProtectionAndValidation(t *testing.T) {
+	srv, _, _ := newTestEnv(t)
+	h := srv.Handler()
+
+	// 无 token 被拒 403
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/config", `{"genKey":"abc"}`},
+		{"/api/proxy", `{"url":"https://example.com","body":{}}`},
+		{"/api/clipboard", `{"text":"hi"}`},
+		{"/api/pin", `{"pinned":false}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("POST %s without token expected 403, got %d", tc.path, rec.Code)
+		}
+	}
+
+	// 错误 scheme 应返回 400
+	badURLReq := httptest.NewRequest(http.MethodPost, "/api/proxy", strings.NewReader(`{"url":"file:///C:/Windows/win.ini","body":{}}`))
+	badURLReq.Header.Set("X-DualReply-Token", srv.token)
+	badURLRec := httptest.NewRecorder()
+	h.ServeHTTP(badURLRec, badURLReq)
+	if badURLRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid url scheme expected 400, got %d", badURLRec.Code)
+	}
+}
+
+func TestProxySSEStreamingAndJSONAndErrors(t *testing.T) {
+	srv, _, _ := newTestEnv(t)
+	h := srv.Handler()
+
+	// 1) SSE 流式透传测试
+	sseUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		chunks := []string{
+			`data: {"choices":[{"delta":{"content":"===BRIEF===\nOk!"}}]}`,
+			`data: {"choices":[{"delta":{"content":"\n===FULL===\nSure, sounds good."}}]}`,
+			`data: [DONE]`,
+		}
+		for _, c := range chunks {
+			_, _ = fmt.Fprintf(w, "%s\n\n", c)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}))
+	defer sseUpstream.Close()
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	payload, _ := json.Marshal(ProxyRequest{
+		URL:     sseUpstream.URL + "/chat/completions",
+		Headers: map[string]string{"Authorization": "Bearer secret-key"},
+		Body:    json.RawMessage(`{"model":"gpt-4o-mini","stream":true}`),
+		Stream:  true,
+	})
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/proxy", bytes.NewReader(payload))
+	req.Header.Set("X-DualReply-Token", srv.token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected proxy SSE response: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	rawBytes, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(rawBytes), "===BRIEF===") || !strings.Contains(string(rawBytes), "[DONE]") {
+		t.Fatalf("unexpected SSE body: %s", string(rawBytes))
+	}
+
+	// 2) 非流式 JSON 与上游 429 透传测试
+	errUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+	}))
+	defer errUpstream.Close()
+
+	errPayload, _ := json.Marshal(ProxyRequest{
+		URL:     errUpstream.URL,
+		Headers: map[string]string{},
+		Body:    json.RawMessage(`{}`),
+		Stream:  false,
+	})
+	errReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/proxy", bytes.NewReader(errPayload))
+	errReq.Header.Set("X-DualReply-Token", srv.token)
+	errResp, err := http.DefaultClient.Do(errReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errResp.Body.Close()
+	errBody, _ := io.ReadAll(errResp.Body)
+	if errResp.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(errBody), "rate_limited") {
+		t.Fatalf("expected 429 passthrough, got %d %s", errResp.StatusCode, string(errBody))
+	}
+}
+
+func TestProxyCustomCorporateHTTPProxy(t *testing.T) {
+	srv, _, store := newTestEnv(t)
+
+	var seenViaProxy bool
+	proxyMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenViaProxy = true
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"via-corp-proxy"}}]}`))
+	}))
+	defer proxyMock.Close()
+
+	cfg := store.Get()
+	cfg.HTTPProxy = proxyMock.URL
+	if _, err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	payload, _ := json.Marshal(ProxyRequest{
+		URL:     "http://api.mock.local/v1/chat/completions",
+		Headers: map[string]string{"Authorization": "Bearer k"},
+		Body:    json.RawMessage(`{"model":"test"}`),
+		Stream:  false,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/proxy", bytes.NewReader(payload))
+	req.Header.Set("X-DualReply-Token", srv.token)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !seenViaProxy || !strings.Contains(rec.Body.String(), "via-corp-proxy") {
+		t.Fatalf("expected custom HTTP proxy routing, code=%d seen=%v body=%s", rec.Code, seenViaProxy, rec.Body.String())
+	}
+}
+
+func TestClipboardDedupAndSSEHotkeyBroadcast(t *testing.T) {
+	srv, bridge, _ := newTestEnv(t)
+	h := srv.Handler()
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	// 连接 /api/events SSE 流
+	evResp, err := http.Get(ts.URL + "/api/events?token=" + srv.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evResp.Body.Close()
+
+	reader := bufio.NewReader(evResp.Body)
+	firstLine, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(firstLine, ": connected") {
+		t.Fatalf("expected SSE connected line, got %q err=%v", firstLine, err)
+	}
+
+	// 1) 通过 POST /api/clipboard 写入本工具生成的回复 -> lastCopy 应记录该文本
+	clipReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/clipboard", strings.NewReader(`{"text":"我生成的回复"}`))
+	clipReq.Header.Set("X-DualReply-Token", srv.token)
+	cResp, err := http.DefaultClient.Do(clipReq)
+	if err != nil || cResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/clipboard failed: %v", err)
+	}
+	_ = cResp.Body.Close()
+
+	// 2) 当剪贴板仍是刚才自己写入的内容时，触发 TriggerHotkeyShow，下发 clipboard 应为空避免循环触发
+	srv.TriggerHotkeyShow()
+	ev1 := readNextSSEEvent(t, reader)
+	if ev1.Name != "hotkey" || !strings.Contains(ev1.Data, `"clipboard":""`) {
+		t.Fatalf("expected empty clipboard on self-copy dedup, got %+v", ev1)
+	}
+
+	// 3) 模拟用户在聊天框复制了对方新消息 -> TriggerHotkeyShow 应携带新文本
+	_ = bridge.WriteClipboard("Szia! Holnap jó?")
+	srv.TriggerHotkeyShow()
+	ev2 := readNextSSEEvent(t, reader)
+	if ev2.Name != "hotkey" || !strings.Contains(ev2.Data, "Szia! Holnap jó?") {
+		t.Fatalf("expected incoming clipboard text in hotkey SSE, got %+v", ev2)
+	}
+}
+
+func readNextSSEEvent(t *testing.T, r *bufio.Reader) sseEvent {
+	t.Helper()
+	var ev sseEvent
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if ev.Name != "" || ev.Data != "" {
+				return ev
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			ev.Name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "data:") {
+			ev.Data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		}
+	}
+	t.Fatalf("timed out waiting for SSE event")
+	return sseEvent{}
+}
+
+func writeTestFile(path, content string) error {
+	return os.WriteFile(path, []byte(content), 0o600)
+}

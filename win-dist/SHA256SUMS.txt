@@ -1,0 +1,2 @@
+669e204cf5ed59ce7a9db92c83e95d33e5b2c22a5d098dfb2ec067a3d98b1da2  DualReply-Windows-Portable.html
+d2330f32f30b22119f80611dcb930248c0a3381162e24b6e68b75af4c69e22f4  dual-reply-windows-v1.0.0-amd64.exe

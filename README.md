@@ -46,6 +46,15 @@
 
 ---
 
+## 💻 Windows 免安装双形态版（v1.0.0 · 公司电脑防拦截）
+
+专为无管理员权限、安全策略严格的公司 Windows 电脑打造（不写注册表、不用全局键盘钩子，详看 [`windows/README.md`](windows/README.md)）：
+
+- **形态 A · 纯单文件零拦截 HTML（约 96 KB）**：[`win-dist/DualReply-Windows-Portable.html`](win-dist/DualReply-Windows-Portable.html) —— 无 `.exe/.dll/.bat`、无外部联网依赖，用 Edge / Chrome 双击即用或停靠侧边栏。
+- **形态 B · 绿色便携单文件 `.exe`**：[`win-dist/dual-reply-windows-v1.0.0-amd64.exe`](win-dist/dual-reply-windows-v1.0.0-amd64.exe) —— 纯 Go 单文件免安装，支持 **`Alt+Q`** 随时呼出并自动读剪贴板、窗口置顶、无 CORS 代理转发及公司 HTTP 代理。
+
+---
+
 ## 本地构建与测试
 
 ```bash

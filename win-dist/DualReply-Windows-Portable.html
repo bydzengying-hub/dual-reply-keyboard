@@ -1,0 +1,2326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>双版回信 Windows</title>
+  <style>
+    :root {
+      --bg: #f4f5f8;
+      --surface: #ffffff;
+      --surface-soft: #f8f9fc;
+      --border: #dfe2ea;
+      --border-strong: #c8cdd9;
+      --text: #181a20;
+      --muted: #5d6475;
+      --brand: #5c5cd6;
+      --brand-hover: #4b4bc2;
+      --brand-soft: rgba(92, 92, 214, 0.12);
+      --on-brand: #ffffff;
+      --emerald: #1e8e5a;
+      --emerald-soft: rgba(30, 142, 90, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --warn: #b45309;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --btn-bg: #ebedf3;
+      --btn-hover: #dfe2eb;
+      --shadow: 0 2px 10px rgba(20, 24, 38, 0.05);
+      --radius: 12px;
+      --font-sans: "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #13151b;
+      --surface: #1c1f28;
+      --surface-soft: #232734;
+      --border: #2e3342;
+      --border-strong: #3e4558;
+      --text: #f0f2f7;
+      --muted: #a1a8ba;
+      --brand: #7070ee;
+      --brand-hover: #8383f5;
+      --brand-soft: rgba(112, 112, 238, 0.18);
+      --on-brand: #ffffff;
+      --emerald: #34d399;
+      --emerald-soft: rgba(52, 211, 153, 0.16);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.15);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.15);
+      --btn-bg: #2a2f3d;
+      --btn-hover: #353c4e;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 10px 12px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* 顶栏 */
+    .topbar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      box-shadow: var(--shadow);
+      position: sticky;
+      top: 6px;
+      z-index: 20;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--emerald);
+      flex-shrink: 0;
+    }
+
+    .status-dot.busy {
+      background: var(--brand);
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .mode-badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      white-space: nowrap;
+    }
+
+    .mode-badge.html-only {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      border: none;
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 5px 10px;
+      background: var(--btn-bg);
+      color: var(--text);
+      font-weight: 500;
+      transition: background 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover {
+      background: var(--btn-hover);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--brand);
+      color: var(--on-brand);
+      font-weight: 600;
+    }
+
+    button.primary:hover {
+      background: var(--brand-hover);
+    }
+
+    button.success {
+      background: var(--emerald);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    button.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    button.pinned-active {
+      background: var(--brand-soft);
+      color: var(--brand);
+      border: 1px solid var(--brand);
+      font-weight: 600;
+    }
+
+    /* 卡片容器 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .row-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .field-label.brand {
+      color: var(--brand);
+    }
+
+    textarea, input[type="text"], input[type="password"], select {
+      width: 100%;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 10px;
+      line-height: 1.45;
+      outline: none;
+    }
+
+    textarea:focus, input[type="text"]:focus, input[type="password"]:focus, select:focus {
+      border-color: var(--brand);
+      background: var(--surface);
+    }
+
+    textarea.hint-box {
+      border-color: rgba(92, 92, 214, 0.45);
+      background: var(--surface);
+    }
+
+    .zh-note {
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--brand-soft);
+      color: var(--text);
+      border: 1px solid rgba(92, 92, 214, 0.25);
+      white-space: pre-wrap;
+    }
+
+    /* 快捷切换芯片条 */
+    .chips-strip {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding-bottom: 2px;
+    }
+
+    .chips-strip::-webkit-scrollbar {
+      height: 4px;
+    }
+
+    .chips-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .chips-sep {
+      color: var(--border-strong);
+      margin: 0 2px;
+      user-select: none;
+    }
+
+    .chip {
+      padding: 3px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      background: var(--btn-bg);
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .chip.active {
+      background: var(--brand);
+      color: var(--on-brand);
+      font-weight: 600;
+    }
+
+    /* 结果区 */
+    .meta-bar {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 0 2px;
+    }
+
+    .meta-highlight {
+      color: var(--emerald);
+      font-weight: 600;
+    }
+
+    .alert-box {
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .alert-box.error {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid rgba(220, 38, 38, 0.28);
+    }
+
+    .alert-box.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+    }
+
+    .alert-box.info {
+      background: var(--brand-soft);
+      color: var(--text);
+      border: 1px solid rgba(92, 92, 214, 0.28);
+    }
+
+    .draft-badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    .draft-badge.brief {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .draft-badge.full {
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+
+    .draft-body {
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 22px;
+    }
+
+    .draft-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .draft-actions .copy-main {
+      flex: 1;
+      min-width: 130px;
+      padding: 7px 12px;
+    }
+
+    .refine-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+
+    .refine-btn {
+      padding: 4px 8px;
+      font-size: 12px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+
+    /* 设置页 */
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    @media (min-width: 600px) {
+      .preset-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+    }
+
+    .preset-btn {
+      text-align: left;
+      padding: 7px 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .preset-btn.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    .preset-name {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .preset-model {
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .form-grid.two {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .form-field label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .check-row input[type="checkbox"] {
+      accent-color: var(--brand);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 2px 0;
+    }
+
+    .shortcut-hint {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      padding-top: 2px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶栏 -->
+    <header class="topbar">
+      <div class="brand-group">
+        <span id="status-dot" class="status-dot"></span>
+        <span class="brand-title">双版回信 Windows</span>
+        <span id="mode-badge" class="mode-badge html-only">纯单文件 HTML · 零拦截</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btn-pin" class="hidden" title="切换窗口总在最前">📌 未置顶</button>
+        <button type="button" id="btn-theme" title="切换浅色/深色主题">🌙 深色</button>
+        <button type="button" id="btn-settings-toggle">⚙ 模型与设置</button>
+      </div>
+    </header>
+
+    <!-- 运行提示 / 引导条 -->
+    <div id="banner-box" class="alert-box info hidden"></div>
+
+    <!-- 主工作视图 -->
+    <main id="main-view" style="display: flex; flex-direction: column; gap: 10px;">
+      <!-- 双槽输入卡片 -->
+      <section class="card">
+        <div>
+          <div class="row-between" style="margin-bottom: 4px;">
+            <label for="incoming-input" class="field-label">对方消息（可选）</label>
+            <div class="row-left">
+              <button type="button" id="btn-read-clip">📋 读剪贴板</button>
+              <button type="button" id="btn-trans-incoming">译对方</button>
+              <button type="button" id="btn-clear-incoming">清空</button>
+            </div>
+          </div>
+          <textarea id="incoming-input" rows="2" placeholder="在聊天窗口复制对方消息，按 Alt+Q 自动带入，或点「读剪贴板」/ Ctrl+V；也可留空，直接在下面写你的要点"></textarea>
+          <div id="incoming-zh-box" class="zh-note hidden" style="margin-top: 6px;"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div>
+          <div class="row-between" style="margin-bottom: 4px;">
+            <label for="hint-input" class="field-label brand">我的要点 / 草稿（无需复制对方消息也可直接生成）</label>
+            <div class="row-left">
+              <button type="button" id="btn-voice-hint" class="hidden" title="语音口述要点">🎤</button>
+              <button type="button" id="btn-clear-hint">清空</button>
+            </div>
+          </div>
+          <textarea id="hint-input" class="hint-box" rows="2" placeholder="直接写中文要点或草稿，例如：周四没空，改周五下午3点，请发会议链接"></textarea>
+        </div>
+
+        <div class="row-between">
+          <span class="chips-label" id="key-state-label">尚未配置 API Key</span>
+          <div class="row-left">
+            <button type="button" id="btn-swap-regen" class="hidden">换一版</button>
+            <button type="button" id="btn-generate" class="primary">✨ 生成双版 (Ctrl+Enter)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 快捷切换栏：语言 / 语气 / 态度 -->
+      <section class="card" style="padding: 8px 12px; gap: 6px;">
+        <div class="chips-strip">
+          <span class="chips-label">语言:</span>
+          <button type="button" data-lang="auto" class="chip chip-lang active">同对方</button>
+          <button type="button" data-lang="zh" class="chip chip-lang">中文</button>
+          <button type="button" data-lang="en" class="chip chip-lang">EN</button>
+          <button type="button" data-lang="hu" class="chip chip-lang">HU</button>
+          <span class="chips-sep">|</span>
+          <span class="chips-label">语气:</span>
+          <button type="button" data-style="natural" class="chip chip-style active">自然</button>
+          <button type="button" data-style="casual" class="chip chip-style">轻松</button>
+          <button type="button" data-style="formal" class="chip chip-style">正式</button>
+          <button type="button" data-style="warm" class="chip chip-style">委婉</button>
+        </div>
+        <div class="chips-strip">
+          <span class="chips-label">态度:</span>
+          <button type="button" data-intent="auto" class="chip chip-intent active">自动</button>
+          <button type="button" data-intent="agree" class="chip chip-intent">同意</button>
+          <button type="button" data-intent="decline" class="chip chip-intent">婉拒</button>
+          <button type="button" data-intent="ask" class="chip chip-intent">追问</button>
+          <button type="button" data-intent="defer" class="chip chip-intent">稍后回</button>
+        </div>
+      </section>
+
+      <!-- 结果元信息与错误区 -->
+      <div id="result-meta" class="meta-bar hidden">
+        <span id="meta-source">准备就绪</span>
+        <span id="meta-elapsed" class="meta-highlight"></span>
+      </div>
+      <div id="error-box" class="alert-box error hidden"></div>
+
+      <!-- 双版结果区 -->
+      <section id="results-container" class="hidden" style="display: flex; flex-direction: column; gap: 10px;">
+        <!-- ⚡ 简略版 -->
+        <article class="card">
+          <div class="row-between">
+            <div class="row-left">
+              <span class="draft-badge brief">⚡ 简略版</span>
+              <span id="brief-status" class="chips-label"></span>
+            </div>
+            <div class="row-left">
+              <button type="button" id="btn-brief-zh">查中文</button>
+              <button type="button" id="btn-brief-edit">直接编辑</button>
+            </div>
+          </div>
+
+          <div id="brief-body" class="draft-body"></div>
+          <textarea id="brief-editor" class="hidden" rows="3"></textarea>
+          <div id="brief-zh-box" class="zh-note hidden"></div>
+
+          <div class="draft-actions">
+            <button type="button" id="btn-brief-copy" class="primary copy-main">复制正文 (Alt+1)</button>
+            <button type="button" id="btn-brief-refine">AI 微调 ▾</button>
+          </div>
+
+          <div id="brief-refine-row" class="refine-row hidden"></div>
+        </article>
+
+        <!-- 📄 全面版 -->
+        <article class="card">
+          <div class="row-between">
+            <div class="row-left">
+              <span class="draft-badge full">📄 全面版</span>
+              <span id="full-status" class="chips-label"></span>
+            </div>
+            <div class="row-left">
+              <button type="button" id="btn-full-zh">查中文</button>
+              <button type="button" id="btn-full-edit">直接编辑</button>
+            </div>
+          </div>
+
+          <div id="full-body" class="draft-body"></div>
+          <textarea id="full-editor" class="hidden" rows="4"></textarea>
+          <div id="full-zh-box" class="zh-note hidden"></div>
+
+          <div class="draft-actions">
+            <button type="button" id="btn-full-copy" class="primary copy-main">复制正文 (Alt+2)</button>
+            <button type="button" id="btn-full-refine">AI 微调 ▾</button>
+          </div>
+
+          <div id="full-refine-row" class="refine-row hidden"></div>
+        </article>
+      </section>
+
+      <div class="shortcut-hint">
+        快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送
+      </div>
+    </main>
+
+    <!-- 模型与设置视图 -->
+    <section id="settings-view" class="hidden" style="display: flex; flex-direction: column; gap: 10px;">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div class="field-label" style="font-size: 14px;">模型与接口设置（10 家官方 / 兼容接口预设）</div>
+            <div class="chips-label">仅需填写你自己的 API Key；支持流式极速返回</div>
+          </div>
+          <button type="button" id="btn-settings-back">← 返回回信界面</button>
+        </div>
+
+        <div id="preset-grid" class="preset-grid"></div>
+
+        <div class="form-grid two">
+          <div class="form-field">
+            <label for="cfg-kind">接口协议形状</label>
+            <select id="cfg-kind">
+              <option value="openai">OpenAI 兼容（/chat/completions）</option>
+              <option value="anthropic">Anthropic 兼容（/v1/messages）</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="cfg-model">模型名称</label>
+            <input id="cfg-model" type="text" placeholder="例如 gemini-3.5-flash-lite / gpt-4o-mini" />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="cfg-base">接口 Base URL</label>
+          <input id="cfg-base" type="text" placeholder="https://api.openai.com/v1" style="font-family: var(--font-mono);" />
+        </div>
+
+        <div class="form-field">
+          <label for="cfg-key">API Key（仅存本机，不上传任何第三方服务器）</label>
+          <div style="display: flex; gap: 6px;">
+            <input id="cfg-key" type="password" placeholder="填入 API Key" style="flex: 1;" />
+            <button type="button" id="btn-toggle-key">显示</button>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="cfg-extra">额外请求 JSON 参数（可选）</label>
+          <input id="cfg-extra" type="text" placeholder='例如 {"enable_thinking": false}' style="font-family: var(--font-mono);" />
+        </div>
+
+        <div class="row-left">
+          <button type="button" id="btn-test-conn">🔍 测试连接</button>
+          <span id="test-conn-result" class="chips-label"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-label" style="font-size: 14px;">回复风格、个人背景与长度规则</div>
+
+        <label class="check-row">
+          <input id="cfg-fastmode" type="checkbox" checked />
+          <span>极速模式（自动降低 Gemini 3.x / 2.5 思考延迟，推荐开启）</span>
+        </label>
+        <label class="check-row">
+          <input id="cfg-showzh" type="checkbox" />
+          <span>生成时自动附带中文对照（开启会稍慢；关闭仍可在卡片旁点「查中文」）</span>
+        </label>
+
+        <div class="form-field">
+          <label for="cfg-profile">我的身份 / 个人背景（可选，例如岗位与沟通习惯）</label>
+          <input id="cfg-profile" type="text" placeholder="例如：外贸项目经理，对海外客户专业礼貌" />
+        </div>
+
+        <div class="form-grid two">
+          <div class="form-field">
+            <label for="cfg-brief-rule">⚡ 简略版写作要求</label>
+            <input id="cfg-brief-rule" type="text" />
+          </div>
+          <div class="form-field">
+            <label for="cfg-full-rule">📄 全面版写作要求</label>
+            <input id="cfg-full-rule" type="text" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 仅 .exe 便携版可见的桌面集成选项 -->
+      <div id="exe-settings-card" class="card hidden">
+        <div class="field-label" style="font-size: 14px;">Windows 便携版桌面与公司代理设置</div>
+
+        <div class="form-grid two">
+          <div class="form-field">
+            <label for="cfg-hotkey">全局呼出快捷键（仅用系统 RegisterHotKey）</label>
+            <select id="cfg-hotkey">
+              <option value="alt+q">Alt + Q（默认推荐）</option>
+              <option value="ctrl+shift+r">Ctrl + Shift + R</option>
+              <option value="alt+shift+d">Alt + Shift + D</option>
+              <option value="none">关闭全局快捷键</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="cfg-proxy">公司 HTTP 代理（留空默认读系统环境变量）</label>
+            <input id="cfg-proxy" type="text" placeholder="例如 http://127.0.0.1:7890" style="font-family: var(--font-mono);" />
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input id="cfg-topmost" type="checkbox" checked />
+          <span>窗口保持最前置顶（方便一边看聊天窗一边点复制）</span>
+        </label>
+        <label class="check-row">
+          <input id="cfg-watch-clip" type="checkbox" />
+          <span>自动监听剪贴板变化（Ctrl+C 后自动填框生成；关闭则仅按 Alt+Q 或点按钮读取）</span>
+        </label>
+
+        <div class="row-between" style="padding-top: 4px;">
+          <span class="chips-label">配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表</span>
+          <button type="button" id="btn-quit-app" class="danger">完全退出后台托盘</button>
+        </div>
+      </div>
+
+      <!-- 双形态配置互通导出/导入 & 保存 -->
+      <div class="card">
+        <div class="row-between">
+          <div class="row-left">
+            <button type="button" id="btn-export-cfg">导出配置 JSON</button>
+            <button type="button" id="btn-import-cfg">导入配置 JSON</button>
+            <input id="import-cfg-file" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+          <div class="row-left">
+            <button type="button" id="btn-save-cfg" class="primary">💾 保存设置</button>
+          </div>
+        </div>
+        <div id="save-cfg-msg" class="chips-label"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // ==================== 配置与预设（与 Android JevModel.kt 对齐） ====================
+      var DEFAULT_BRIEF_GUIDANCE = "1～2句话，直奔核心要点，口语自然、简洁利落，适合快速回复";
+      var DEFAULT_COMPREHENSIVE_GUIDANCE = "回应完整周全、条理清晰，涵盖对方关切点、必要说明与下一步建议，适合重要或复杂沟通";
+
+      var PRESETS = [
+        { id: "openai", name: "OpenAI 官方", kind: "openai", base: "https://api.openai.com/v1", model: "gpt-4o-mini", keyHint: "platform.openai.com 的 sk-…", defaultExtraJSON: "" },
+        { id: "deepseek", name: "DeepSeek 官方", kind: "openai", base: "https://api.deepseek.com", model: "deepseek-chat", keyHint: "platform.deepseek.com 的 sk-…", defaultExtraJSON: "" },
+        { id: "gemini", name: "Google Gemini 极速", kind: "openai", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.5-flash-lite", keyHint: "Google AI Studio 的 AIza…", defaultExtraJSON: "" },
+        { id: "groq", name: "Groq 极速", kind: "openai", base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", keyHint: "console.groq.com 的 gsk_…", defaultExtraJSON: "" },
+        { id: "openrouter", name: "OpenRouter", kind: "openai", base: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini", keyHint: "openrouter.ai 的 sk-or-…", defaultExtraJSON: "" },
+        { id: "anthropic", name: "Anthropic Claude", kind: "anthropic", base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest", keyHint: "console.anthropic.com 的 sk-ant-…", defaultExtraJSON: "" },
+        { id: "zhipu", name: "智谱 GLM", kind: "openai", base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", keyHint: "open.bigmodel.cn 的 API Key", defaultExtraJSON: "" },
+        { id: "dashscope", name: "阿里通义千问", kind: "openai", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", keyHint: "dashscope 的 sk-…", defaultExtraJSON: '{"enable_thinking": false}' },
+        { id: "ollama", name: "Ollama 本地", kind: "openai", base: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", keyHint: "本地可随便填，如 ollama", defaultExtraJSON: "" },
+        { id: "custom", name: "自定义兼容接口", kind: "openai", base: "", model: "", keyHint: "填入你自己的 API Key", defaultExtraJSON: "" }
+      ];
+
+      var STYLES = {
+        natural: { id: "natural", label: "自然得体", shortLabel: "自然", promptRule: "自然真诚、有分寸、像真人日常聊天打字，不生硬也不堆砌客套。" },
+        casual: { id: "casual", label: "轻松口语", shortLabel: "轻松", promptRule: "熟人或朋友之间的轻松口吻，简洁顺口，可带少量自然语气词但不油腻。" },
+        formal: { id: "formal", label: "专业正式", shortLabel: "正式", promptRule: "礼貌专业、逻辑清楚、措辞严谨，适合工作沟通、客户或长辈场景。" },
+        warm: { id: "warm", label: "高情商委婉", shortLabel: "委婉", promptRule: "先照顾对方情绪与立场，再温和表达观点、边界或替代方案，让人舒服易接受。" }
+      };
+
+      var INTENTS = {
+        auto: { id: "auto", label: "自动", promptRule: "根据对方消息语境自动判断最合适的回应态度。" },
+        agree: { id: "agree", label: "同意", promptRule: "明确表达同意、认可或配合推进的态度。" },
+        decline: { id: "decline", label: "婉拒", promptRule: "温和而坚定地表达拒绝或说明无法满足，尽量减少对方不适并可给替代建议。" },
+        ask: { id: "ask", label: "追问", promptRule: "有礼貌地向对方确认细节、关键条件、时间节点或未说明的问题。" },
+        defer: { id: "defer", label: "稍后回", promptRule: "先礼貌收悉对方消息，告知需要确认或正在忙碌，并给出大概回复时间。" }
+      };
+
+      var LANGUAGES = {
+        auto: { id: "auto", label: "跟随对方语言", shortLabel: "同对方", promptRule: "严格使用与对方来信相同的语言回复（对方发中文就回中文、发英文就回英文、发匈牙利语就回匈牙利语；多语混杂则以对方主要语言为准）。" },
+        zh: { id: "zh", label: "中文", shortLabel: "中文", promptRule: "统一使用自然流畅的简体中文回复。" },
+        en: { id: "en", label: "English", shortLabel: "EN", promptRule: "Reply strictly in natural, idiomatic English." },
+        hu: { id: "hu", label: "匈牙利语（Magyar）", shortLabel: "HU", promptRule: "Reply strictly in natural, idiomatic Hungarian (magyar nyelv). Use polite formal address (magázódás / Ön) when formal, and natural informal address (tegeződés) when casual." }
+      };
+
+      var REFINE_ACTIONS = [
+        { id: "softer", label: "更委婉", instruction: "保留核心意思不变，把语气改得更温和、顾及对方感受、更容易接受。" },
+        { id: "more_formal", label: "更正式", instruction: "保留核心意思不变，把措辞调整为更专业、礼貌、书面得体的职场或正式沟通语气。" },
+        { id: "shorter", label: "再简短", instruction: "保留最核心的意思，大幅精简字数，去掉铺垫，做到简明扼要。" },
+        { id: "more_detailed", label: "更详细", instruction: "保留原有态度与要点，补充必要的背景说明、贴心细节或明确下一步安排，让内容更周全。" },
+        { id: "to_zh", label: "译中文", instruction: "将这条回复改写为自然地道的简体中文，保持原有语气与完整含义。" },
+        { id: "to_en", label: "译英文", instruction: "Rewrite this reply in natural, idiomatic English while preserving the original tone and meaning." },
+        { id: "to_hu", label: "译匈语", instruction: "Rewrite this reply into natural, idiomatic Hungarian (magyar nyelv), preserving the original meaning and tone." }
+      ];
+
+      var DEFAULT_CONFIG = {
+        genKind: "openai",
+        genBase: "https://generativelanguage.googleapis.com/v1beta/openai",
+        genKey: "",
+        genModel: "gemini-3.5-flash-lite",
+        genExtraJSON: "",
+        defaultStyle: "natural",
+        defaultLanguage: "auto",
+        briefGuidance: DEFAULT_BRIEF_GUIDANCE,
+        comprehensiveGuidance: DEFAULT_COMPREHENSIVE_GUIDANCE,
+        userProfile: "",
+        showChinesePreview: false,
+        fastMode: true,
+        httpProxy: "",
+        hotkey: "alt+q",
+        alwaysOnTop: true,
+        autoWatchClipboard: false,
+        theme: "light"
+      };
+
+      function normalizeConfig(raw) {
+        var o = (raw && typeof raw === "object") ? raw : {};
+        var kind = o.genKind === "anthropic" ? "anthropic" : "openai";
+        var styleId = STYLES[o.defaultStyle] ? o.defaultStyle : "natural";
+        var langId = LANGUAGES[o.defaultLanguage] ? o.defaultLanguage : "auto";
+        return {
+          genKind: kind,
+          genBase: typeof o.genBase === "string" && o.genBase.trim() ? o.genBase.trim() : "https://api.openai.com/v1",
+          genKey: typeof o.genKey === "string" ? o.genKey.trim() : "",
+          genModel: typeof o.genModel === "string" && o.genModel.trim() ? o.genModel.trim() : "gpt-4o-mini",
+          genExtraJSON: typeof o.genExtraJSON === "string" ? o.genExtraJSON.trim() : "",
+          defaultStyle: styleId,
+          defaultLanguage: langId,
+          briefGuidance: (typeof o.briefGuidance === "string" && o.briefGuidance.trim()) ? o.briefGuidance.trim() : DEFAULT_BRIEF_GUIDANCE,
+          comprehensiveGuidance: (typeof o.comprehensiveGuidance === "string" && o.comprehensiveGuidance.trim()) ? o.comprehensiveGuidance.trim() : DEFAULT_COMPREHENSIVE_GUIDANCE,
+          userProfile: typeof o.userProfile === "string" ? o.userProfile : "",
+          showChinesePreview: Boolean(o.showChinesePreview),
+          fastMode: o.fastMode === undefined ? true : Boolean(o.fastMode),
+          httpProxy: typeof o.httpProxy === "string" ? o.httpProxy.trim() : "",
+          hotkey: typeof o.hotkey === "string" && o.hotkey ? o.hotkey : "alt+q",
+          alwaysOnTop: o.alwaysOnTop === undefined ? true : Boolean(o.alwaysOnTop),
+          autoWatchClipboard: Boolean(o.autoWatchClipboard),
+          theme: o.theme === "dark" ? "dark" : "light"
+        };
+      }
+
+      // ==================== URL、思考参数与流式 解析核心 ====================
+      var STREAM_BRIEF_MARKER = "===BRIEF===";
+      var STREAM_FULL_MARKER = "===FULL===";
+      var POLISH_AUTO_LANGUAGE_RULE = "默认使用与草稿相同的语言；若草稿中明确指定了某种目标语言（如英文/匈牙利语/中文），则按指定语言输出。";
+      var THINKING_KEYS = ["reasoning_effort", "thinking_budget", "thinking_config", "enable_thinking", "extra_body"];
+
+      function chatURL(rawBase, kind) {
+        var b = String(rawBase || "").trim().replace(/\/+$/, "");
+        if (!b) return "";
+        var segs = b.split("/");
+        var last = (segs[segs.length - 1] || "").toLowerCase();
+        if (kind === "anthropic") {
+          if (last === "messages") return b;
+          if (/^v\d+$/i.test(last)) return b + "/messages";
+          return b + "/v1/messages";
+        }
+        return last === "completions" ? b : b + "/chat/completions";
+      }
+
+      function resolveExtraParams(creds, fastMode) {
+        var out = {};
+        var rawExtra = String((creds && creds.extraJSON) || "").trim();
+        if (rawExtra) {
+          try {
+            var parsed = JSON.parse(rawExtra);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              Object.keys(parsed).forEach(function (k) { out[k] = parsed[k]; });
+            }
+          } catch (_) {}
+        }
+        if (!fastMode || !creds || creds.kind !== "openai") return out;
+        if (THINKING_KEYS.some(function (k) { return Object.prototype.hasOwnProperty.call(out, k); })) return out;
+
+        var m = String(creds.model || "").toLowerCase();
+        var b = String(creds.base || "").toLowerCase();
+        if (b.indexOf("googleapis.com") >= 0 || m.indexOf("gemini-") === 0) {
+          if (m.indexOf("gemini-2.5") >= 0 && m.indexOf("pro") < 0) {
+            out.reasoning_effort = "none";
+          } else if (m.indexOf("gemini-3") >= 0 && m.indexOf("flash-lite") < 0) {
+            out.reasoning_effort = "low";
+          }
+        }
+        return out;
+      }
+
+      function extractStreamDelta(event, kind) {
+        if (!event || typeof event !== "object") return { delta: "", hasReasoning: false };
+        if (kind === "anthropic") {
+          if (event.type === "content_block_delta") {
+            var d = event.delta || {};
+            var text = (d.type === "text_delta" || Object.prototype.hasOwnProperty.call(d, "text")) ? String(d.text || "") : "";
+            return { delta: text, hasReasoning: false };
+          }
+          return { delta: "", hasReasoning: false };
+        }
+        var choice = Array.isArray(event.choices) ? event.choices[0] : null;
+        var delta = choice && choice.delta ? choice.delta : null;
+        var content = (delta && delta.content) || (choice && choice.message && choice.message.content) || "";
+        var reasoning = (delta && (delta.reasoning_content || delta.reasoning)) || "";
+        return { delta: String(content || ""), hasReasoning: Boolean(reasoning) };
+      }
+
+      function extractText(data, kind, model) {
+        if (!data || typeof data !== "object") throw new Error("模型返回格式异常");
+        if (kind === "anthropic") {
+          if (!Array.isArray(data.content)) throw new Error("模型返回了空内容");
+          var buf = "";
+          for (var i = 0; i < data.content.length; i++) {
+            var item = data.content[i];
+            if (item && typeof item.text === "string") buf += item.text;
+          }
+          if (!buf) throw new Error("模型返回了空内容");
+          return buf;
+        }
+        var choice = Array.isArray(data.choices) ? data.choices[0] : null;
+        var msg = choice && choice.message ? choice.message : null;
+        var text = msg && typeof msg.content === "string" ? msg.content : "";
+        if (text.trim()) return text;
+        var reasoning = (msg && (msg.reasoning_content || msg.reasoning)) || "";
+        if (reasoning) {
+          throw new Error("「" + model + "」是思考型模型，推理过程耗尽了输出额度；请换用 gemini-3.5-flash-lite、gpt-4o-mini 或 deepseek-chat");
+        }
+        throw new Error("模型返回了空内容");
+      }
+
+      // ==================== Prompt 工程 ====================
+      function buildStreamDualReplyPrompt(incomingMessage, userDraftHint, style, intent, language, cfg) {
+        var profile = String((cfg && cfg.userProfile) || "").trim();
+        var profileBlock = profile ? "我的背景：" + profile + "\n" : "";
+        var hint = String(userDraftHint || "").trim();
+        var hintBlock = hint ? "我的要点：「" + hint + "」\n" : "";
+        var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
+        var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+
+        return "手机聊天回复助手（支持中/英/匈三语，适用 WhatsApp/Viber/微信/短信）。\n" +
+          "对方消息：「" + String(incomingMessage || "").trim() + "」\n" +
+          hintBlock + profileBlock +
+          "语言：" + language.promptRule + "\n" +
+          "语气：" + style.label + "（" + style.promptRule + "）\n" +
+          "态度：" + intent.label + "（" + intent.promptRule + "）\n\n" +
+          "严格按下方两段格式输出可直接发送的纯文本，不要任何前缀、引号、Markdown 加粗或额外解释：\n" +
+          STREAM_BRIEF_MARKER + "\n" +
+          "（" + briefRule + "）\n" +
+          STREAM_FULL_MARKER + "\n" +
+          "（" + compRule + "）";
+      }
+
+      function buildStreamPolishPrompt(userDraft, style, language, cfg, userDraftHint) {
+        var cleanDraft = String(userDraft || "").trim();
+        var profile = String((cfg && cfg.userProfile) || "").trim();
+        var profileBlock = profile ? "我的背景：" + profile + "\n" : "";
+        var hint = String(userDraftHint || "").trim();
+        var hintBlock = (hint && hint !== cleanDraft) ? "额外修改要求：「" + hint + "」\n" : "";
+        var langRule = language.id === "auto" ? POLISH_AUTO_LANGUAGE_RULE : language.promptRule;
+        var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
+        var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+
+        return "手机聊天草稿润色助手（支持中/英/匈三语）。保留原意改写下面这段草稿：\n" +
+          "「" + cleanDraft + "」\n" +
+          hintBlock + profileBlock +
+          "语言：" + langRule + "\n" +
+          "语气：" + style.label + "（" + style.promptRule + "）\n\n" +
+          "严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：\n" +
+          STREAM_BRIEF_MARKER + "\n" +
+          "（" + briefRule + "）\n" +
+          STREAM_FULL_MARKER + "\n" +
+          "（" + compRule + "）";
+      }
+
+      function buildDualReplyPrompt(incomingMessage, userDraftHint, style, intent, language, cfg) {
+        var profile = String((cfg && cfg.userProfile) || "").trim();
+        var profileBlock = profile ? "\n我的身份/个人背景与习惯：\n" + profile + "\n" : "";
+        var hint = String(userDraftHint || "").trim();
+        var hintBlock = hint ? "\n我目前想表达的要点/草稿（务必据此作答）：\n「" + hint + "」\n" : "";
+        var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
+        var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var showZh = Boolean(cfg && cfg.showChinesePreview);
+        var schemaRule = showZh
+          ? '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"incoming_zh": "...", "brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - incoming_zh：用 1 句简练中文概括对方来信核心意思（若对方原文已经是中文，则填空字符串 ""）。\n   - brief / comprehensive：目标语言的真实可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文，方便用户核对（若回复本身是中文，则填空字符串 ""）。'
+          : '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+
+        return "你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复助手，适用于 WhatsApp、Viber、微信、短信（Messages）等日常与工作即时通讯场景。\n" +
+          "对方发来以下消息（可能包含多条或上下文引用）：\n" +
+          "「" + String(incomingMessage || "").trim() + "」\n" +
+          hintBlock + profileBlock + "\n" +
+          "请根据以下要求，生成【简略版】和【全面版】两版可直接发送的回复文稿：\n" +
+          "- 语言要求：" + language.promptRule + "\n" +
+          "- 语气风格：" + style.label + " —— " + style.promptRule + "\n" +
+          "- 回复态度/意图：" + intent.label + " —— " + intent.promptRule + "\n" +
+          "- 简略版要求（brief）：" + briefRule + "\n" +
+          "- 全面版要求（comprehensive）：" + compRule + "\n\n" +
+          "输出规范（必须严格遵守）：\n" +
+          schemaRule + "\n" +
+          "2. 不要输出 Markdown 代码块（不要 ```json），不要输出任何解释、开场白或额外字段。\n" +
+          "3. brief 和 comprehensive 均须是可以直接复制/填入聊天框发送的自然纯文本：不要使用 Markdown 标题/加粗星号，不要带「我：」「回复：」「简略版：」等前缀。\n" +
+          "4. 全面版如需分段表达，请在 JSON 字符串中使用 \\n 换行，确保结构清晰易读。";
+      }
+
+      function buildPolishDraftPrompt(userDraft, style, language, cfg, userDraftHint) {
+        var cleanDraft = String(userDraft || "").trim();
+        var profile = String((cfg && cfg.userProfile) || "").trim();
+        var profileBlock = profile ? "\n我的身份/个人背景与习惯：\n" + profile + "\n" : "";
+        var hint = String(userDraftHint || "").trim();
+        var hintBlock = (hint && hint !== cleanDraft) ? "\n额外修改要求（务必满足）：\n「" + hint + "」\n" : "";
+        var langRule = language.id === "auto" ? POLISH_AUTO_LANGUAGE_RULE : language.promptRule;
+        var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
+        var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var showZh = Boolean(cfg && cfg.showChinesePreview);
+        var schemaRule = showZh
+          ? '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - brief / comprehensive：按目标语言改写后的两版可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文供核对（若回复本身是中文，则填空字符串 ""）。'
+          : '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+
+        return "你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复润色与改写助手，适用于 WhatsApp、Viber、微信、短信（Messages）等聊天场景。\n" +
+          "下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】和【全面版】两版更好发出去的文稿：\n" +
+          "「" + cleanDraft + "」\n" +
+          hintBlock + profileBlock + "\n" +
+          "请遵守以下要求：\n" +
+          "- 语言要求：" + langRule + "\n" +
+          "- 语气风格：" + style.label + " —— " + style.promptRule + "\n" +
+          "- 简略版要求（brief）：在保留核心意思的前提下更精炼自然 —— " + briefRule + "\n" +
+          "- 全面版要求（comprehensive）：在保留原意的基础上补充完整、润色得体 —— " + compRule + "\n\n" +
+          "输出规范（必须严格遵守）：\n" +
+          schemaRule + "\n" +
+          "2. 不要输出 Markdown 代码块（不要 ```json），不要输出任何解释或额外字段。\n" +
+          "3. brief 和 comprehensive 均须是可直接发出的纯文本，不要 Markdown 加粗符号，不要带前缀标签。\n" +
+          "4. 全面版如需分段，请在 JSON 字符串中使用 \\n 换行。";
+      }
+
+      function buildRefinePrompt(originalIncoming, currentDraft, action, cfg) {
+        var inc = String(originalIncoming || "").trim();
+        var incomingBlock = inc ? "对方原消息参考：\n「" + inc + "」\n\n" : "";
+        var profile = String((cfg && cfg.userProfile) || "").trim();
+        var profileBlock = profile ? "我的身份/个人习惯参考：" + profile + "\n\n" : "";
+        var showZh = Boolean(cfg && cfg.showChinesePreview);
+        var outputSpec = (showZh && action.id !== "to_zh")
+          ? '输出规范（必须严格遵守）：\n- 只输出一个合法 JSON 对象：{"text": "...", "zh": "..."}\n- text：修改后的最终回复正文，可直接发送（不要加任何前缀、外层引号或 Markdown 加粗）。\n- zh：text 的自然中文译文供用户核对；若 text 本身是中文，则 zh 填空字符串 ""。\n- 不要输出 Markdown 代码块或任何解释。'
+          : "输出规范：\n- 只输出修改后的最终回复正文，可直接发送。\n- 不要加「修改后：」「回复：」等前缀，不要加外层引号，不要使用 Markdown 标题或加粗符号，不要解释修改原因。";
+
+        return "你是一个支持中文、英文、匈牙利语（Magyar）的聊天回复修改助手。请对下面这版回复文稿进行调整：\n\n" +
+          incomingBlock + profileBlock +
+          "当前文稿：\n「" + String(currentDraft || "").trim() + "」\n\n" +
+          "修改要求（" + action.label + "）：\n" + action.instruction + "\n\n" + outputSpec;
+      }
+
+      function buildTranslateToZhPrompt(text) {
+        return "将下面这段聊天内容准确、自然地翻译成简体中文。只输出译文正文，不要解释、不要引号、不要前缀：\n\n" + String(text || "").trim();
+      }
+
+      // ==================== 输出清洗与双版解析器 ====================
+      var QUOTE_PAIRS = [
+        ['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"]
+      ];
+
+      function stripOuterQuotes(s) {
+        var t = String(s || "").trim();
+        var changed = true;
+        while (changed) {
+          changed = false;
+          for (var i = 0; i < QUOTE_PAIRS.length; i++) {
+            var open = QUOTE_PAIRS[i][0];
+            var close = QUOTE_PAIRS[i][1];
+            if (t.length >= 2 && t.charAt(0) === open && t.charAt(t.length - 1) === close) {
+              t = t.slice(1, -1).trim();
+              changed = true;
+              break;
+            }
+          }
+        }
+        return t;
+      }
+
+      function stripCodeFences(input) {
+        return String(input || "")
+          .replace(/^```[a-zA-Z0-9_-]*\s*/, "")
+          .replace(/\s*```$/, "")
+          .trim();
+      }
+
+      function cleanBody(raw) {
+        var normalized = String(raw || "").replace(/\r\n/g, "\n").trim();
+        return stripOuterQuotes(normalized).trim();
+      }
+
+      function parseJSONObject(content) {
+        var s = String(content || "").trim()
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        var a = s.indexOf("{");
+        var b = s.lastIndexOf("}");
+        if (a < 0 || b <= a) throw new Error("返回格式无法解析");
+        return JSON.parse(s.slice(a, b + 1));
+      }
+
+      function firstNonEmpty(obj, keys) {
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          if (Object.prototype.hasOwnProperty.call(obj, k)) {
+            var v = obj[k] == null ? "" : String(obj[k]).trim();
+            if (v && v.toLowerCase() !== "null") return v;
+          }
+        }
+        return "";
+      }
+
+      var SINGLE_PREFIX_REGEX = /^[ \t]*(?:[*_#\s]*)(?:修改后|调整后|润色后|回复内容|回复|简略版|全面版|Reply|Refined|Draft)(?:[*_\s]*)[:：][ \t]*/i;
+      var SECTION_HEADER_REGEX = /^[ \t]*(?:[*_#>\-\s]*)(?:【|\[)?(简略版|简略回复|简略|Brief(?:\s+Version|\s+Reply)?|Short(?:\s+Version|\s+Reply)?|全面版|全面回复|完整版|详细版|全面|Comprehensive(?:\s+Version|\s+Reply)?|Detailed(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?)(?:】|\])?(?:[*_\s]*)[:：][ \t]*/img;
+
+      var DualReplyParser = {
+        briefKeys: ["brief", "short", "concise", "简略版", "简略"],
+        compKeys: ["comprehensive", "detailed", "full", "全面版", "全面"],
+        briefZhKeys: ["brief_zh", "briefZh", "short_zh"],
+        compZhKeys: ["comprehensive_zh", "comprehensiveZh", "detailed_zh", "full_zh"],
+        incomingZhKeys: ["incoming_zh", "incomingZh", "source_zh"],
+        refinedTextKeys: ["text", "reply", "draft", "content"],
+        refinedZhKeys: ["zh", "text_zh", "translation", "zh_preview"],
+
+        cleanStreamingFinal: cleanBody,
+
+        cleanSingleText: function (raw) {
+          var s = stripCodeFences(String(raw || "").trim());
+          s = s.replace(SINGLE_PREFIX_REGEX, "").trim();
+          s = stripOuterQuotes(s).trim();
+          if (!s) throw new Error("模型返回了空内容");
+          return s;
+        },
+
+        parseLabeledSections: function (raw) {
+          var text = stripCodeFences(raw);
+          SECTION_HEADER_REGEX.lastIndex = 0;
+          var matches = [];
+          var m;
+          while ((m = SECTION_HEADER_REGEX.exec(text)) !== null) {
+            matches.push({ label: String(m[1] || "").toLowerCase(), start: m.index, end: m.index + m[0].length });
+          }
+          if (matches.length < 2) return null;
+          var brief = "";
+          var comp = "";
+          for (var i = 0; i < matches.length; i++) {
+            var cur = matches[i];
+            var nextStart = i + 1 < matches.length ? matches[i + 1].start : text.length;
+            if (cur.end > nextStart) continue;
+            var body = cleanBody(text.slice(cur.end, nextStart));
+            if (!body) continue;
+            var isBrief = cur.label.indexOf("简") === 0 || cur.label.indexOf("brief") === 0 || cur.label.indexOf("short") === 0;
+            var isComp = cur.label.indexOf("全") === 0 || cur.label.indexOf("完") === 0 || cur.label.indexOf("详") === 0 ||
+              cur.label.indexOf("comprehensive") === 0 || cur.label.indexOf("detailed") === 0 || cur.label.indexOf("full") === 0;
+            if (isBrief && !brief) brief = body;
+            else if (isComp && !comp) comp = body;
+          }
+          if (brief && comp) return { brief: brief, comprehensive: comp, briefZh: "", comprehensiveZh: "", incomingZh: "" };
+          return null;
+        },
+
+        parseDualDraft: function (raw) {
+          var trimmed = String(raw || "").trim();
+          if (!trimmed) throw new Error("模型返回了空内容");
+          try {
+            var obj = parseJSONObject(trimmed);
+            var briefRaw = firstNonEmpty(obj, this.briefKeys);
+            var compRaw = firstNonEmpty(obj, this.compKeys);
+            var brief = briefRaw ? cleanBody(briefRaw) : "";
+            var comp = compRaw ? cleanBody(compRaw) : "";
+            if (brief && comp) {
+              var bzh = cleanBody(firstNonEmpty(obj, this.briefZhKeys));
+              var czh = cleanBody(firstNonEmpty(obj, this.compZhKeys));
+              var izh = cleanBody(firstNonEmpty(obj, this.incomingZhKeys));
+              return {
+                brief: brief,
+                comprehensive: comp,
+                briefZh: bzh === brief ? "" : bzh,
+                comprehensiveZh: czh === comp ? "" : czh,
+                incomingZh: izh
+              };
+            }
+          } catch (_) {}
+          var fallback = this.parseLabeledSections(trimmed);
+          if (fallback) return fallback;
+          throw new Error("返回格式无法解析：" + trimmed.slice(0, 180));
+        },
+
+        parseRefinedDraft: function (raw) {
+          var trimmed = String(raw || "").trim();
+          if (!trimmed) throw new Error("模型返回了空内容");
+          try {
+            var obj = parseJSONObject(trimmed);
+            var textRaw = firstNonEmpty(obj, this.refinedTextKeys);
+            var text = textRaw ? cleanBody(textRaw) : "";
+            if (text) {
+              var zh = cleanBody(firstNonEmpty(obj, this.refinedZhKeys));
+              return { text: text, zhPreview: zh === text ? "" : zh };
+            }
+          } catch (_) {}
+          return { text: this.cleanSingleText(trimmed), zhPreview: "" };
+        }
+      };
+
+      var BRIEF_MARKER_REGEX = /^[ \t]*(?:={2,4}\s*(?:BRIEF|简略版?)\s*={2,4}|【\s*简略版?\s*】|(?:\*\*|__)?(?:简略版|Brief(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?/mi;
+      var FULL_MARKER_REGEX = /^[ \t]*(?:={2,4}\s*(?:FULL|COMPREHENSIVE|全面版?)\s*={2,4}|【\s*全面版?\s*】|(?:\*\*|__)?(?:全面版|Comprehensive(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?/mi;
+      var FULL_MARKER_PREFIXES = ["===FULL===", "=== FULL ===", "===COMPREHENSIVE===", "【全面版】", "全面版：", "全面版:"];
+      var BRIEF_MARKER_PREFIXES = ["===BRIEF===", "=== BRIEF ==="];
+
+      function trimTrailingPartialMarker(text, markers) {
+        var lastNl = text.lastIndexOf("\n");
+        var tail = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+        var tailTrim = tail.trimStart();
+        if (!tailTrim) return text;
+        var upperTail = tailTrim.toUpperCase();
+        var isPartial = markers.some(function (marker) {
+          return marker.toUpperCase().indexOf(upperTail) === 0;
+        });
+        if (!isPartial) return text;
+        return lastNl >= 0 ? text.slice(0, lastNl) : "";
+      }
+
+      function cleanStreamChunk(raw, trimEnd) {
+        var s = String(raw || "").trimStart();
+        return trimEnd ? DualReplyParser.cleanStreamingFinal(s) : s;
+      }
+
+      var StreamDraftParser = {
+        parse: function (accumulated, finished) {
+          var text = String(accumulated || "").replace(/\r\n/g, "\n")
+            .replace(/^```[a-zA-Z0-9_-]*[ \t]*\n?/, "");
+          if (finished) {
+            text = text.replace(/\n?```[ \t]*$/, "");
+          }
+
+          var fullMatch = FULL_MARKER_REGEX.exec(text);
+          var briefMatch = BRIEF_MARKER_REGEX.exec(text);
+
+          if (fullMatch && (!briefMatch || briefMatch.index < fullMatch.index)) {
+            var briefStart = briefMatch ? (briefMatch.index + briefMatch[0].length) : 0;
+            var rawBrief = text.slice(briefStart, fullMatch.index);
+            var rawComp = text.slice(fullMatch.index + fullMatch[0].length);
+            return {
+              brief: cleanStreamChunk(rawBrief, true),
+              comprehensive: cleanStreamChunk(rawComp, finished),
+              briefDone: true,
+              comprehensiveDone: finished
+            };
+          }
+
+          if (briefMatch) {
+            var rb = text.slice(briefMatch.index + briefMatch[0].length);
+            if (!finished) rb = trimTrailingPartialMarker(rb, FULL_MARKER_PREFIXES);
+            var briefText = cleanStreamChunk(rb, finished);
+            if (finished) {
+              try {
+                var jf = DualReplyParser.parseDualDraft(text);
+                return { brief: jf.brief, comprehensive: jf.comprehensive, briefDone: true, comprehensiveDone: true };
+              } catch (_) {}
+            }
+            return { brief: briefText, comprehensive: "", briefDone: finished, comprehensiveDone: finished };
+          }
+
+          if (finished) {
+            try {
+              var fb = DualReplyParser.parseDualDraft(text);
+              return { brief: fb.brief, comprehensive: fb.comprehensive, briefDone: true, comprehensiveDone: true };
+            } catch (_) {}
+            return { brief: cleanStreamChunk(text, true), comprehensive: "", briefDone: true, comprehensiveDone: true };
+          }
+
+          var trimmedStart = text.trimStart();
+          var upperStart = trimmedStart.toUpperCase();
+          var pendingMarker = BRIEF_MARKER_PREFIXES.some(function (m) {
+            return m.toUpperCase().indexOf(upperStart) === 0;
+          }) || trimmedStart.charAt(0) === "{";
+          if (pendingMarker) {
+            return { brief: "", comprehensive: "", briefDone: false, comprehensiveDone: false };
+          }
+
+          var guarded = trimTrailingPartialMarker(text, FULL_MARKER_PREFIXES);
+          return { brief: cleanStreamChunk(guarded, false), comprehensive: "", briefDone: false, comprehensiveDone: false };
+        }
+      };
+
+      // Expose core for Node tests without polluting real browser runs
+      if (typeof globalThis !== "undefined" && typeof globalThis.__DUALREPLY_EXPORT__ === "function") {
+        globalThis.__DUALREPLY_EXPORT__({
+          PRESETS: PRESETS,
+          STYLES: STYLES,
+          INTENTS: INTENTS,
+          LANGUAGES: LANGUAGES,
+          REFINE_ACTIONS: REFINE_ACTIONS,
+          DEFAULT_CONFIG: DEFAULT_CONFIG,
+          chatURL: chatURL,
+          resolveExtraParams: resolveExtraParams,
+          extractStreamDelta: extractStreamDelta,
+          extractText: extractText,
+          buildStreamDualReplyPrompt: buildStreamDualReplyPrompt,
+          buildStreamPolishPrompt: buildStreamPolishPrompt,
+          buildDualReplyPrompt: buildDualReplyPrompt,
+          buildPolishDraftPrompt: buildPolishDraftPrompt,
+          buildRefinePrompt: buildRefinePrompt,
+          buildTranslateToZhPrompt: buildTranslateToZhPrompt,
+          StreamDraftParser: StreamDraftParser,
+          DualReplyParser: DualReplyParser,
+          normalizeConfig: normalizeConfig
+        });
+      }
+
+      if (typeof document === "undefined") {
+        return;
+      }
+
+      // ==================== 浏览器运行状态与网络客户端 ====================
+      var LOCAL_MODE = Boolean(window.__DUALREPLY_LOCAL__);
+      var LOCAL_TOKEN = String(window.__DUALREPLY_TOKEN__ || "");
+      var STORAGE_KEY = "dualreply.win.config.v1";
+
+      var appState = {
+        config: normalizeConfig(DEFAULT_CONFIG),
+        style: "natural",
+        lang: "auto",
+        intent: "auto",
+        brief: "",
+        comprehensive: "",
+        briefZh: "",
+        fullZh: "",
+        incomingZh: "",
+        lastSourceIncoming: "",
+        briefEditing: false,
+        fullEditing: false,
+        hasGeneratedOnce: false,
+        generating: false,
+        abortCtrl: null,
+        lastCopiedByUs: "",
+        zhCache: {}
+      };
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function applyTheme(theme) {
+        var t = theme === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", t);
+        $("btn-theme").textContent = t === "dark" ? "☀ 浅色" : "🌙 深色";
+      }
+
+      function maskedKey(k) {
+        var s = String(k || "").trim();
+        if (!s) return "未配置 API Key（点右上角 ⚙ 模型与设置）";
+        if (s.length <= 8) return "已配置 Key (••" + s.slice(-2) + ")";
+        return "已配置 Key (" + s.slice(0, 4) + "…" + s.slice(-4) + ")";
+      }
+
+      function updateStatusUI() {
+        var g = appState.config;
+        var configured = Boolean(g.genKey && g.genBase && g.genModel);
+        $("key-state-label").textContent = configured
+          ? ("当前模型：" + g.genModel + " · " + maskedKey(g.genKey))
+          : "⚠ 尚未配置 API Key，请先点击右上角「⚙ 模型与设置」";
+        $("mode-badge").textContent = LOCAL_MODE ? ("便携 .exe · " + (g.hotkey === "none" ? "托盘模式" : g.hotkey.toUpperCase())) : "纯单文件 HTML · 零拦截";
+        $("mode-badge").className = LOCAL_MODE ? "mode-badge" : "mode-badge html-only";
+        if (LOCAL_MODE) {
+          $("btn-pin").classList.remove("hidden");
+          $("exe-settings-card").classList.remove("hidden");
+          $("btn-pin").textContent = g.alwaysOnTop ? "📌 已置顶" : "📌 未置顶";
+          $("btn-pin").className = g.alwaysOnTop ? "pinned-active" : "";
+        }
+      }
+
+      function showBanner(msg, type) {
+        var box = $("banner-box");
+        if (!msg) {
+          box.classList.add("hidden");
+          return;
+        }
+        box.textContent = msg;
+        box.className = "alert-box " + (type || "info");
+      }
+
+      function showError(msg) {
+        var box = $("error-box");
+        if (!msg) {
+          box.classList.add("hidden");
+          box.textContent = "";
+          return;
+        }
+        box.textContent = msg;
+        box.classList.remove("hidden");
+      }
+
+      async function localApi(path, method, payload) {
+        var opts = {
+          method: method || "GET",
+          headers: { "X-DualReply-Token": LOCAL_TOKEN }
+        };
+        if (payload !== undefined) {
+          opts.headers["Content-Type"] = "application/json";
+          opts.body = JSON.stringify(payload);
+        }
+        var res = await fetch(path, opts);
+        if (!res.ok) {
+          var txt = await res.text().catch(function () { return ""; });
+          throw new Error("本地服务错误 HTTP " + res.status + (txt ? "：" + txt : ""));
+        }
+        return res.json();
+      }
+
+      function buildUpstreamRequest(prompt, maxTokens, stream) {
+        var c = appState.config;
+        var kind = c.genKind;
+        var url = chatURL(c.genBase, kind);
+        if (!url) throw new Error("接口 Base URL 不能为空");
+        if (!c.genKey) throw new Error("请先在「⚙ 模型与设置」中填写 API Key");
+        if (!c.genModel) throw new Error("模型名称不能为空");
+
+        var body = {
+          model: c.genModel,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: maxTokens,
+          temperature: 0.7,
+          stream: Boolean(stream)
+        };
+
+        var headers = { "Content-Type": "application/json" };
+        if (stream) headers["Accept"] = "text/event-stream";
+
+        if (kind === "anthropic") {
+          headers["x-api-key"] = c.genKey;
+          headers["anthropic-version"] = "2023-06-01";
+          if (!LOCAL_MODE) {
+            headers["anthropic-dangerous-direct-browser-access"] = "true";
+          }
+        } else {
+          headers["Authorization"] = "Bearer " + c.genKey;
+        }
+
+        var extra = resolveExtraParams({ kind: kind, base: c.genBase, model: c.genModel, extraJSON: c.genExtraJSON }, c.fastMode);
+        Object.keys(extra).forEach(function (k) { body[k] = extra[k]; });
+
+        return { url: url, body: body, headers: headers, kind: kind, model: c.genModel };
+      }
+
+      async function callModelJSON(prompt, maxTokens, signal) {
+        var req = buildUpstreamRequest(prompt, maxTokens, false);
+        var res;
+        try {
+          if (LOCAL_MODE) {
+            res = await fetch("/api/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-DualReply-Token": LOCAL_TOKEN },
+              body: JSON.stringify({ url: req.url, headers: req.headers, body: req.body, stream: false }),
+              signal: signal
+            });
+          } else {
+            res = await fetch(req.url, {
+              method: "POST",
+              headers: req.headers,
+              body: JSON.stringify(req.body),
+              signal: signal
+            });
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") throw err;
+          if (!LOCAL_MODE) {
+            throw new Error("浏览器直连失败（可能是跨域 CORS 或公司代理限制）：" + (err.message || err) + "。可改用支持 CORS 的 OpenAI / DeepSeek / Gemini / Groq / OpenRouter，或换用绿色便携 .exe 版。");
+          }
+          throw new Error("请求模型失败：" + (err.message || err));
+        }
+        var raw = await res.text();
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status + "：" + raw.slice(0, 260));
+        }
+        var data = JSON.parse(raw);
+        return extractText(data, req.kind, req.model);
+      }
+
+      async function callModelStream(prompt, maxTokens, signal, onAccumulated) {
+        var req = buildUpstreamRequest(prompt, maxTokens, true);
+        var res;
+        try {
+          if (LOCAL_MODE) {
+            res = await fetch("/api/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-DualReply-Token": LOCAL_TOKEN },
+              body: JSON.stringify({ url: req.url, headers: req.headers, body: req.body, stream: true }),
+              signal: signal
+            });
+          } else {
+            res = await fetch(req.url, {
+              method: "POST",
+              headers: req.headers,
+              body: JSON.stringify(req.body),
+              signal: signal
+            });
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") throw err;
+          if (!LOCAL_MODE) {
+            throw new Error("浏览器直连失败（可能是跨域 CORS 或公司代理限制）：" + (err.message || err) + "。建议换用支持浏览器直连的接口，或打开绿色便携 .exe 版。");
+          }
+          throw new Error("连接模型失败：" + (err.message || err));
+        }
+
+        if (!res.ok) {
+          var errText = await res.text().catch(function () { return ""; });
+          throw new Error("HTTP " + res.status + "：" + errText.slice(0, 260));
+        }
+
+        var ctype = (res.headers.get("content-type") || "").toLowerCase();
+        if (ctype.indexOf("application/json") >= 0 || !res.body) {
+          var fullJsonText = await res.text();
+          var obj = JSON.parse(fullJsonText);
+          var extracted = extractText(obj, req.kind, req.model);
+          onAccumulated(extracted);
+          return extracted;
+        }
+
+        var reader = res.body.getReader();
+        var decoder = new TextDecoder("utf-8");
+        var buffer = "";
+        var accumulated = "";
+        var sawReasoning = false;
+
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || "";
+
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (!line || line.charAt(0) === ":") continue;
+            if (line.indexOf("data:") !== 0) continue;
+            var payloadStr = line.slice(5).trim();
+            if (payloadStr === "[DONE]") break;
+            try {
+              var ev = JSON.parse(payloadStr);
+              var resDelta = extractStreamDelta(ev, req.kind);
+              if (resDelta.hasReasoning) sawReasoning = true;
+              if (resDelta.delta) {
+                accumulated += resDelta.delta;
+                onAccumulated(accumulated);
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (!accumulated.trim()) {
+          if (sawReasoning) {
+            throw new Error("「" + req.model + "」推理过程占满了输出额度，正文为空；建议开启「极速模式」或改用 gemini-3.5-flash-lite");
+          }
+          throw new Error("模型返回了空内容");
+        }
+        return accumulated;
+      }
+
+      // ==================== UI 渲染与生成流程 ====================
+      function syncQuickChipUI() {
+        document.querySelectorAll(".chip-lang").forEach(function (el) {
+          el.classList.toggle("active", el.getAttribute("data-lang") === appState.lang);
+        });
+        document.querySelectorAll(".chip-style").forEach(function (el) {
+          el.classList.toggle("active", el.getAttribute("data-style") === appState.style);
+        });
+        document.querySelectorAll(".chip-intent").forEach(function (el) {
+          el.classList.toggle("active", el.getAttribute("data-intent") === appState.intent);
+        });
+      }
+
+      function renderResultCards(brief, full, briefZh, fullZh, briefStatus, fullStatus) {
+        $("results-container").classList.remove("hidden");
+        $("result-meta").classList.remove("hidden");
+        $("brief-body").textContent = brief || " ";
+        $("full-body").textContent = full || "（紧随简略版流式补齐中…）";
+        $("brief-status").textContent = briefStatus || "";
+        $("full-status").textContent = fullStatus || "";
+
+        if (appState.briefEditing) {
+          $("brief-editor").value = brief;
+        }
+        if (appState.fullEditing) {
+          $("full-editor").value = full;
+        }
+
+        var bzhEl = $("brief-zh-box");
+        var fzhEl = $("full-zh-box");
+        if (briefZh) {
+          bzhEl.textContent = "参考中文：" + briefZh;
+          bzhEl.classList.remove("hidden");
+        } else {
+          bzhEl.classList.add("hidden");
+        }
+        if (fullZh) {
+          fzhEl.textContent = "参考中文：" + fullZh;
+          fzhEl.classList.remove("hidden");
+        } else {
+          fzhEl.classList.add("hidden");
+        }
+      }
+
+      function setGeneratingUI(busy) {
+        appState.generating = busy;
+        $("status-dot").classList.toggle("busy", busy);
+        $("btn-generate").textContent = busy ? "⏹ 停止生成" : "✨ 生成双版 (Ctrl+Enter)";
+      }
+
+      async function generateDualReplyFlow() {
+        if (appState.generating && appState.abortCtrl) {
+          appState.abortCtrl.abort();
+          return;
+        }
+        var incoming = $("incoming-input").value.trim();
+        var hint = $("hint-input").value.trim();
+
+        if (!incoming && !hint) {
+          showError("请先填入「对方消息」（点读剪贴板）或直接在「我的要点 / 草稿」里输入几字需求。");
+          return;
+        }
+        if (!appState.config.genKey) {
+          showError("请先点击右上角「⚙ 模型与设置」填入你的 API Key。");
+          return;
+        }
+
+        showError("");
+        appState.zhCache = {};
+        appState.lastSourceIncoming = incoming;
+        appState.hasGeneratedOnce = true;
+        $("btn-swap-regen").classList.remove("hidden");
+
+        var ctrl = new AbortController();
+        appState.abortCtrl = ctrl;
+        setGeneratingUI(true);
+
+        var startMs = Date.now();
+        var sourceLabel = incoming
+          ? (hint ? "来源：对方消息 + 我的要点" : "来源：对方消息")
+          : "来源：我的要点 / 草稿直出";
+        $("meta-source").textContent = sourceLabel;
+        $("meta-elapsed").textContent = "生成中…";
+
+        var langObj = LANGUAGES[appState.lang] || LANGUAGES.auto;
+        var styleObj = STYLES[appState.style] || STYLES.natural;
+        var intentObj = INTENTS[appState.intent] || INTENTS.auto;
+
+        try {
+          if (!appState.config.showChinesePreview) {
+            var prompt = incoming
+              ? buildStreamDualReplyPrompt(incoming, hint, styleObj, intentObj, langObj, appState.config)
+              : buildStreamPolishPrompt(hint, styleObj, langObj, appState.config, null);
+
+            renderResultCards("", "", "", "", "连接模型中…", "等待输出…");
+            var finalRaw = await callModelStream(prompt, 750, ctrl.signal, function (acc) {
+              var snap = StreamDraftParser.parse(acc, false);
+              appState.brief = snap.brief;
+              appState.comprehensive = snap.comprehensive;
+              $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(1) + "s 流式输出中";
+              renderResultCards(
+                snap.brief,
+                snap.comprehensive,
+                "",
+                "",
+                snap.briefDone ? "已就绪，可直接复制" : "流式吐字中…",
+                snap.briefDone ? "补齐中…" : "排队中…"
+              );
+            });
+            var finalSnap = StreamDraftParser.parse(finalRaw, true);
+            appState.brief = finalSnap.brief;
+            appState.comprehensive = finalSnap.comprehensive;
+            appState.briefZh = "";
+            appState.fullZh = "";
+            $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(2) + "s 完成（纯净正文）";
+            renderResultCards(finalSnap.brief, finalSnap.comprehensive, "", "", "快速直达", "结构完整");
+          } else {
+            var jsonPrompt = incoming
+              ? buildDualReplyPrompt(incoming, hint, styleObj, intentObj, langObj, appState.config)
+              : buildPolishDraftPrompt(hint, styleObj, langObj, appState.config, null);
+            renderResultCards("正在生成双版与中文对照…", "请稍候…", "", "", "请求中", "请求中");
+            var rawJson = await callModelJSON(jsonPrompt, 1500, ctrl.signal);
+            var parsed = DualReplyParser.parseDualDraft(rawJson);
+            appState.brief = parsed.brief;
+            appState.comprehensive = parsed.comprehensive;
+            appState.briefZh = parsed.briefZh;
+            appState.fullZh = parsed.comprehensiveZh;
+            if (parsed.incomingZh) {
+              $("incoming-zh-box").textContent = "对方大意：" + parsed.incomingZh;
+              $("incoming-zh-box").classList.remove("hidden");
+            }
+            $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(2) + "s 完成（含中文对照）";
+            renderResultCards(parsed.brief, parsed.comprehensive, parsed.briefZh, parsed.comprehensiveZh, "快速直达", "结构完整");
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            $("meta-elapsed").textContent = "已手动停止";
+          } else {
+            showError(err && err.message ? err.message : String(err));
+          }
+        } finally {
+          if (appState.abortCtrl === ctrl) appState.abortCtrl = null;
+          setGeneratingUI(false);
+        }
+      }
+
+      async function copyReplyCard(which) {
+        var editorEl = $(which === "brief" ? "brief-editor" : "full-editor");
+        var isEditing = which === "brief" ? appState.briefEditing : appState.fullEditing;
+        var text = (isEditing ? editorEl.value : (which === "brief" ? appState.brief : appState.comprehensive)).trim();
+        if (!text) return;
+
+        appState.lastCopiedByUs = text;
+        var ok = false;
+        if (LOCAL_MODE) {
+          try {
+            await localApi("/api/clipboard", "POST", { text: text });
+            ok = true;
+          } catch (_) {}
+        }
+        if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+          try {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+          } catch (_) {}
+        }
+        if (!ok) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { ok = document.execCommand("copy"); } catch (_) {}
+          document.body.removeChild(ta);
+        }
+
+        var btn = $(which === "brief" ? "btn-brief-copy" : "btn-full-copy");
+        var orig = which === "brief" ? "复制正文 (Alt+1)" : "复制正文 (Alt+2)";
+        btn.textContent = ok ? "已复制纯净正文 ✓（去聊天框 Ctrl+V）" : "请全选正文按 Ctrl+C 复制";
+        btn.className = "success copy-main";
+        setTimeout(function () {
+          btn.textContent = orig;
+          btn.className = "primary copy-main";
+        }, 2000);
+      }
+
+      function toggleEditCard(which) {
+        var bodyEl = $(which === "brief" ? "brief-body" : "full-body");
+        var edEl = $(which === "brief" ? "brief-editor" : "full-editor");
+        var btnEl = $(which === "brief" ? "btn-brief-edit" : "btn-full-edit");
+        var editing = which === "brief" ? !appState.briefEditing : !appState.fullEditing;
+        if (which === "brief") appState.briefEditing = editing; else appState.fullEditing = editing;
+
+        if (editing) {
+          edEl.value = which === "brief" ? appState.brief : appState.comprehensive;
+          bodyEl.classList.add("hidden");
+          edEl.classList.remove("hidden");
+          edEl.focus();
+          btnEl.textContent = "完成编辑";
+        } else {
+          var val = edEl.value.trim();
+          if (val) {
+            if (which === "brief") appState.brief = val; else appState.comprehensive = val;
+            bodyEl.textContent = val;
+          }
+          edEl.classList.add("hidden");
+          bodyEl.classList.remove("hidden");
+          btnEl.textContent = "直接编辑";
+        }
+      }
+
+      async function translateCardZh(which) {
+        var text = (which === "brief" ? appState.brief : appState.comprehensive).trim();
+        if (!text) return;
+        var box = $(which === "brief" ? "brief-zh-box" : "full-zh-box");
+        if (!box.classList.contains("hidden")) {
+          box.classList.add("hidden");
+          return;
+        }
+        if (appState.zhCache[text]) {
+          box.textContent = "参考中文：" + appState.zhCache[text];
+          box.classList.remove("hidden");
+          return;
+        }
+        box.textContent = "正在翻译中文对照…";
+        box.classList.remove("hidden");
+        try {
+          var raw = await callModelJSON(buildTranslateToZhPrompt(text), 420);
+          var clean = DualReplyParser.cleanSingleText(raw);
+          appState.zhCache[text] = clean;
+          box.textContent = "参考中文：" + clean;
+        } catch (err) {
+          box.textContent = "翻译失败：" + (err.message || err);
+        }
+      }
+
+      async function refineCard(which, action) {
+        var cur = (which === "brief" ? appState.brief : appState.comprehensive).trim();
+        if (!cur) return;
+        var statusEl = $(which === "brief" ? "brief-status" : "full-status");
+        statusEl.textContent = "微调「" + action.label + "」中…";
+        try {
+          var prompt = buildRefinePrompt(appState.lastSourceIncoming || $("incoming-input").value, cur, action, appState.config);
+          var raw = await callModelJSON(prompt, 600);
+          var refined = DualReplyParser.parseRefinedDraft(raw);
+          if (which === "brief") {
+            appState.brief = refined.text;
+            appState.briefZh = refined.zhPreview;
+            $("brief-body").textContent = refined.text;
+            if (appState.briefEditing) $("brief-editor").value = refined.text;
+          } else {
+            appState.comprehensive = refined.text;
+            appState.fullZh = refined.zhPreview;
+            $("full-body").textContent = refined.text;
+            if (appState.fullEditing) $("full-editor").value = refined.text;
+          }
+          statusEl.textContent = "已按「" + action.label + "」更新";
+          if (refined.zhPreview) {
+            var zhBox = $(which === "brief" ? "brief-zh-box" : "full-zh-box");
+            zhBox.textContent = "参考中文：" + refined.zhPreview;
+            zhBox.classList.remove("hidden");
+          }
+        } catch (err) {
+          statusEl.textContent = "微调失败";
+          showError(err.message || String(err));
+        }
+      }
+
+      function renderRefineRows() {
+        ["brief", "full"].forEach(function (which) {
+          var row = $(which + "-refine-row");
+          row.innerHTML = "";
+          REFINE_ACTIONS.forEach(function (act) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "refine-btn";
+            b.textContent = act.label;
+            b.addEventListener("click", function () { refineCard(which, act); });
+            row.appendChild(b);
+          });
+        });
+      }
+
+      // ==================== 设置页与持久化 ====================
+      function renderPresetButtons() {
+        var grid = $("preset-grid");
+        grid.innerHTML = "";
+        var curBase = $("cfg-base").value.trim().toLowerCase();
+        var curModel = $("cfg-model").value.trim().toLowerCase();
+        PRESETS.forEach(function (p) {
+          var b = document.createElement("button");
+          b.type = "button";
+          var matched = p.base && curBase === p.base.toLowerCase() && (p.model.toLowerCase() === curModel || p.id === "custom");
+          b.className = "preset-btn" + (matched ? " active" : "");
+          var n = document.createElement("span");
+          n.className = "preset-name";
+          n.textContent = p.name;
+          var m = document.createElement("span");
+          m.className = "preset-model";
+          m.textContent = p.model || "手动配置";
+          b.appendChild(n);
+          b.appendChild(m);
+          b.addEventListener("click", function () {
+            $("cfg-kind").value = p.kind;
+            if (p.base) $("cfg-base").value = p.base;
+            if (p.model) $("cfg-model").value = p.model;
+            $("cfg-key").placeholder = p.keyHint;
+            $("cfg-extra").value = p.defaultExtraJSON || "";
+            renderPresetButtons();
+          });
+          grid.appendChild(b);
+        });
+      }
+
+      function fillSettingsForm(c) {
+        $("cfg-kind").value = c.genKind;
+        $("cfg-base").value = c.genBase;
+        $("cfg-model").value = c.genModel;
+        $("cfg-key").value = c.genKey;
+        $("cfg-extra").value = c.genExtraJSON;
+        $("cfg-fastmode").checked = c.fastMode;
+        $("cfg-showzh").checked = c.showChinesePreview;
+        $("cfg-profile").value = c.userProfile;
+        $("cfg-brief-rule").value = c.briefGuidance;
+        $("cfg-full-rule").value = c.comprehensiveGuidance;
+        $("cfg-hotkey").value = c.hotkey;
+        $("cfg-proxy").value = c.httpProxy;
+        $("cfg-topmost").checked = c.alwaysOnTop;
+        $("cfg-watch-clip").checked = c.autoWatchClipboard;
+        renderPresetButtons();
+      }
+
+      function collectSettingsForm() {
+        return normalizeConfig({
+          genKind: $("cfg-kind").value,
+          genBase: $("cfg-base").value,
+          genModel: $("cfg-model").value,
+          genKey: $("cfg-key").value,
+          genExtraJSON: $("cfg-extra").value,
+          defaultStyle: appState.style,
+          defaultLanguage: appState.lang,
+          fastMode: $("cfg-fastmode").checked,
+          showChinesePreview: $("cfg-showzh").checked,
+          userProfile: $("cfg-profile").value,
+          briefGuidance: $("cfg-brief-rule").value,
+          comprehensiveGuidance: $("cfg-full-rule").value,
+          hotkey: $("cfg-hotkey").value,
+          httpProxy: $("cfg-proxy").value,
+          alwaysOnTop: $("cfg-topmost").checked,
+          autoWatchClipboard: $("cfg-watch-clip").checked,
+          theme: appState.config.theme
+        });
+      }
+
+      async function saveConfig(nextCfg) {
+        appState.config = normalizeConfig(nextCfg);
+        applyTheme(appState.config.theme);
+        if (LOCAL_MODE) {
+          await localApi("/api/config", "POST", appState.config);
+        } else {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState.config));
+          } catch (_) {}
+        }
+        updateStatusUI();
+      }
+
+      async function loadConfig() {
+        if (LOCAL_MODE) {
+          try {
+            var remote = await localApi("/api/config", "GET");
+            appState.config = normalizeConfig(remote);
+          } catch (_) {}
+        } else {
+          try {
+            var raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) appState.config = normalizeConfig(JSON.parse(raw));
+          } catch (_) {}
+        }
+        appState.style = appState.config.defaultStyle;
+        appState.lang = appState.config.defaultLanguage;
+        applyTheme(appState.config.theme);
+        syncQuickChipUI();
+        fillSettingsForm(appState.config);
+        updateStatusUI();
+      }
+
+      function openSettingsView(open) {
+        $("main-view").classList.toggle("hidden", open);
+        $("settings-view").classList.toggle("hidden", !open);
+        $("btn-settings-toggle").textContent = open ? "← 返回回信" : "⚙ 模型与设置";
+        if (open) fillSettingsForm(appState.config);
+      }
+
+      async function readClipboardIntoIncoming(autoGenerate) {
+        var text = "";
+        if (LOCAL_MODE) {
+          try {
+            var data = await localApi("/api/clipboard", "GET");
+            text = String((data && data.text) || "").trim();
+          } catch (err) {
+            showBanner("读取系统剪贴板失败：" + err.message, "warn");
+            return false;
+          }
+        } else if (navigator.clipboard && navigator.clipboard.readText) {
+          try {
+            text = String(await navigator.clipboard.readText() || "").trim();
+          } catch (_) {
+            showBanner("浏览器限制直接后台读取剪贴板，请在「对方消息」输入框按 Ctrl+V 粘贴，或换用绿色便携 .exe 版实现一键自动读取。", "warn");
+            $("incoming-input").focus();
+            return false;
+          }
+        }
+        if (!text) {
+          showBanner("剪贴板当前为空；也可以直接在「我的要点 / 草稿」写几个字生成回复。", "info");
+          $("hint-input").focus();
+          return false;
+        }
+        if (text === appState.lastCopiedByUs) {
+          showBanner("剪贴板中是你刚复制的回复正文，已自动跳过，避免重复生成。", "info");
+          return false;
+        }
+        showBanner("", "info");
+        $("incoming-input").value = text;
+        $("incoming-zh-box").classList.add("hidden");
+        if (autoGenerate && appState.config.genKey) {
+          generateDualReplyFlow();
+        }
+        return true;
+      }
+
+      function connectLocalSSE() {
+        if (!LOCAL_MODE || typeof EventSource === "undefined") return;
+        var es = new EventSource("/api/events?token=" + encodeURIComponent(LOCAL_TOKEN));
+        es.addEventListener("hotkey", function (ev) {
+          try {
+            var data = JSON.parse(ev.data || "{}");
+            var clip = String(data.clipboard || "").trim();
+            openSettingsView(false);
+            if (clip && clip !== appState.lastCopiedByUs && clip !== $("incoming-input").value.trim()) {
+              $("incoming-input").value = clip;
+              $("incoming-zh-box").classList.add("hidden");
+              if (appState.config.genKey) {
+                generateDualReplyFlow();
+              } else {
+                $("hint-input").focus();
+              }
+            } else {
+              $("hint-input").focus();
+            }
+          } catch (_) {}
+        });
+        es.addEventListener("clipboard", function (ev) {
+          try {
+            var data = JSON.parse(ev.data || "{}");
+            var clip = String(data.clipboard || "").trim();
+            if (clip && clip !== appState.lastCopiedByUs && clip !== $("incoming-input").value.trim()) {
+              $("incoming-input").value = clip;
+              $("incoming-zh-box").classList.add("hidden");
+              if (appState.config.genKey && appState.config.autoWatchClipboard) {
+                generateDualReplyFlow();
+              }
+            }
+          } catch (_) {}
+        });
+        es.addEventListener("pin", function (ev) {
+          try {
+            var data = JSON.parse(ev.data || "{}");
+            appState.config.alwaysOnTop = Boolean(data.pinned);
+            updateStatusUI();
+          } catch (_) {}
+        });
+      }
+
+      // ==================== 事件绑定 ====================
+      $("btn-theme").addEventListener("click", function () {
+        var next = appState.config.theme === "dark" ? "light" : "dark";
+        appState.config.theme = next;
+        saveConfig(appState.config).catch(function () {});
+      });
+
+      $("btn-pin").addEventListener("click", async function () {
+        if (!LOCAL_MODE) return;
+        var nextPin = !appState.config.alwaysOnTop;
+        try {
+          var res = await localApi("/api/pin", "POST", { pinned: nextPin });
+          appState.config.alwaysOnTop = Boolean(res.pinned);
+          updateStatusUI();
+        } catch (err) {
+          showBanner("切换置顶失败：" + err.message, "warn");
+        }
+      });
+
+      $("btn-settings-toggle").addEventListener("click", function () {
+        var isMainVisible = !$("main-view").classList.contains("hidden");
+        openSettingsView(isMainVisible);
+      });
+
+      $("btn-settings-back").addEventListener("click", function () {
+        openSettingsView(false);
+      });
+
+      $("btn-read-clip").addEventListener("click", function () {
+        readClipboardIntoIncoming(Boolean(appState.config.genKey));
+      });
+
+      $("btn-trans-incoming").addEventListener("click", async function () {
+        var txt = $("incoming-input").value.trim();
+        var box = $("incoming-zh-box");
+        if (!txt) {
+          showError("对方消息为空，请先填入或读取对方消息。");
+          return;
+        }
+        if (!box.classList.contains("hidden")) {
+          box.classList.add("hidden");
+          return;
+        }
+        box.textContent = "正在翻译对方消息…";
+        box.classList.remove("hidden");
+        try {
+          var raw = await callModelJSON(buildTranslateToZhPrompt(txt), 420);
+          box.textContent = "对方大意：" + DualReplyParser.cleanSingleText(raw);
+        } catch (err) {
+          box.textContent = "翻译失败：" + (err.message || err);
+        }
+      });
+
+      $("btn-clear-incoming").addEventListener("click", function () {
+        $("incoming-input").value = "";
+        $("incoming-zh-box").classList.add("hidden");
+      });
+
+      $("btn-clear-hint").addEventListener("click", function () {
+        $("hint-input").value = "";
+        $("hint-input").focus();
+      });
+
+      $("btn-generate").addEventListener("click", generateDualReplyFlow);
+      $("btn-swap-regen").addEventListener("click", generateDualReplyFlow);
+
+      document.querySelectorAll(".chip-lang").forEach(function (el) {
+        el.addEventListener("click", function () {
+          appState.lang = el.getAttribute("data-lang");
+          syncQuickChipUI();
+          if (appState.hasGeneratedOnce || $("incoming-input").value.trim() || $("hint-input").value.trim()) {
+            if (appState.config.genKey) generateDualReplyFlow();
+          }
+        });
+      });
+
+      document.querySelectorAll(".chip-style").forEach(function (el) {
+        el.addEventListener("click", function () {
+          appState.style = el.getAttribute("data-style");
+          syncQuickChipUI();
+          if (appState.hasGeneratedOnce || $("incoming-input").value.trim() || $("hint-input").value.trim()) {
+            if (appState.config.genKey) generateDualReplyFlow();
+          }
+        });
+      });
+
+      document.querySelectorAll(".chip-intent").forEach(function (el) {
+        el.addEventListener("click", function () {
+          appState.intent = el.getAttribute("data-intent");
+          syncQuickChipUI();
+          if (appState.hasGeneratedOnce || $("incoming-input").value.trim() || $("hint-input").value.trim()) {
+            if (appState.config.genKey) generateDualReplyFlow();
+          }
+        });
+      });
+
+      $("btn-brief-copy").addEventListener("click", function () { copyReplyCard("brief"); });
+      $("btn-full-copy").addEventListener("click", function () { copyReplyCard("full"); });
+      $("btn-brief-edit").addEventListener("click", function () { toggleEditCard("brief"); });
+      $("btn-full-edit").addEventListener("click", function () { toggleEditCard("full"); });
+      $("btn-brief-zh").addEventListener("click", function () { translateCardZh("brief"); });
+      $("btn-full-zh").addEventListener("click", function () { translateCardZh("full"); });
+
+      $("btn-brief-refine").addEventListener("click", function () {
+        $("brief-refine-row").classList.toggle("hidden");
+      });
+      $("btn-full-refine").addEventListener("click", function () {
+        $("full-refine-row").classList.toggle("hidden");
+      });
+
+      $("btn-toggle-key").addEventListener("click", function () {
+        var el = $("cfg-key");
+        var show = el.type === "password";
+        el.type = show ? "text" : "password";
+        $("btn-toggle-key").textContent = show ? "隐藏" : "显示";
+      });
+
+      $("btn-save-cfg").addEventListener("click", async function () {
+        var next = collectSettingsForm();
+        try {
+          await saveConfig(next);
+          $("save-cfg-msg").textContent = "已保存 ✓（可在两套 Windows 形态间导出/导入共享）";
+          setTimeout(function () { openSettingsView(false); }, 450);
+        } catch (err) {
+          $("save-cfg-msg").textContent = "保存失败：" + (err.message || err);
+        }
+      });
+
+      $("btn-test-conn").addEventListener("click", async function () {
+        var prev = appState.config;
+        appState.config = collectSettingsForm();
+        $("test-conn-result").textContent = "测试请求发送中…";
+        var t0 = Date.now();
+        try {
+          var reply = await callModelJSON("Reply ONLY with OK", 24);
+          var sec = ((Date.now() - t0) / 1000).toFixed(2);
+          $("test-conn-result").textContent = "连接成功 ✓ (" + sec + "s)：" + reply.slice(0, 40);
+        } catch (err) {
+          $("test-conn-result").textContent = "测试失败：" + (err.message || err);
+          appState.config = prev;
+        }
+      });
+
+      $("btn-export-cfg").addEventListener("click", function () {
+        var next = collectSettingsForm();
+        var blob = new Blob([JSON.stringify(next, null, 2)], { type: "application/json;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = "dualreply-config.json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        $("save-cfg-msg").textContent = "已导出 dualreply-config.json";
+      });
+
+      $("btn-import-cfg").addEventListener("click", function () {
+        $("import-cfg-file").click();
+      });
+
+      $("import-cfg-file").addEventListener("change", function (ev) {
+        var file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = async function () {
+          try {
+            var parsed = normalizeConfig(JSON.parse(String(reader.result || "{}")));
+            await saveConfig(parsed);
+            fillSettingsForm(appState.config);
+            $("save-cfg-msg").textContent = "导入成功 ✓ 已同步模型与偏好设置";
+          } catch (err) {
+            $("save-cfg-msg").textContent = "导入失败：JSON 格式无效 (" + (err.message || err) + ")";
+          }
+          ev.target.value = "";
+        };
+        reader.readAsText(file, "utf-8");
+      });
+
+      $("btn-quit-app").addEventListener("click", async function () {
+        if (!LOCAL_MODE) return;
+        try { await localApi("/api/quit", "POST", {}); } catch (_) {}
+        window.close();
+      });
+
+      // 键盘快捷键
+      document.addEventListener("keydown", function (ev) {
+        if (ev.ctrlKey && ev.key === "Enter") {
+          ev.preventDefault();
+          generateDualReplyFlow();
+        } else if (ev.altKey && ev.key === "1") {
+          ev.preventDefault();
+          copyReplyCard("brief");
+        } else if (ev.altKey && ev.key === "2") {
+          ev.preventDefault();
+          copyReplyCard("full");
+        } else if (ev.key === "Escape") {
+          if (appState.generating && appState.abortCtrl) {
+            appState.abortCtrl.abort();
+          } else if (!$("settings-view").classList.contains("hidden")) {
+            openSettingsView(false);
+          }
+        }
+      });
+
+      // 可选浏览器原生语音转文字输入要点
+      var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRec) {
+        var voiceBtn = $("btn-voice-hint");
+        voiceBtn.classList.remove("hidden");
+        var rec = null;
+        voiceBtn.addEventListener("click", function () {
+          if (rec) {
+            rec.stop();
+            return;
+          }
+          rec = new SpeechRec();
+          rec.lang = "zh-CN";
+          rec.interimResults = false;
+          voiceBtn.textContent = "⏹ 停止";
+          rec.onresult = function (e) {
+            var text = (e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript) || "";
+            if (text) {
+              var cur = $("hint-input").value.trim();
+              $("hint-input").value = cur ? (cur + " " + text) : text;
+            }
+          };
+          rec.onend = function () {
+            rec = null;
+            voiceBtn.textContent = "🎤";
+          };
+          rec.onerror = function () {
+            rec = null;
+            voiceBtn.textContent = "🎤";
+          };
+          rec.start();
+        });
+      }
+
+      // 初始化
+      renderRefineRows();
+      loadConfig().then(function () {
+        if (LOCAL_MODE) {
+          connectLocalSSE();
+          readClipboardIntoIncoming(false);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

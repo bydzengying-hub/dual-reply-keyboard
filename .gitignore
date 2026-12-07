@@ -32,3 +32,8 @@ keystore.properties
 
 # 预打包 APK（有意跟踪：方便直接装机）
 !/apk/*.apk
+
+# Windows local runtime config/profile (never commit user API keys)
+windows/dualreply-config.json
+windows/.dualreply-profile/
+win-dist/dualreply-config.json
