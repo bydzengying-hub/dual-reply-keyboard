@@ -154,31 +154,34 @@ func TestConfigStoreDefaultsSaveReloadAndMerge(t *testing.T) {
 
 	s1 := NewConfigStore(path)
 	def := s1.Get()
-	if def.GenModel != "gemini-3.5-flash-lite" || def.Hotkey != "alt+q" || !def.AlwaysOnTop || !def.FastMode {
+	if def.GenModel != "gemini-3.5-flash-lite" || def.Hotkey != "alt+q" || !def.AlwaysOnTop || !def.FastMode || !def.EnableHumorReply || def.ShortcutHumor != "alt+3" || def.HumorGuidance != DefaultHumorGuidance {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 
 	def.GenKey = "sk-test-1234"
 	def.HTTPProxy = "http://127.0.0.1:7890"
 	def.AutoWatchClipboard = true
+	def.EnableHumorReply = false
+	def.HumorGuidance = "轻松但克制"
+	def.ShortcutHumor = "f8"
 	if _, err := s1.Save(def); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
 
 	s2 := NewConfigStore(path)
 	loaded := s2.Get()
-	if loaded.GenKey != "sk-test-1234" || loaded.HTTPProxy != "http://127.0.0.1:7890" || !loaded.AutoWatchClipboard {
+	if loaded.GenKey != "sk-test-1234" || loaded.HTTPProxy != "http://127.0.0.1:7890" || !loaded.AutoWatchClipboard || loaded.EnableHumorReply || loaded.HumorGuidance != "轻松但克制" || loaded.ShortcutHumor != "f8" {
 		t.Fatalf("reload mismatch: %+v", loaded)
 	}
 
-	// 验证不完整的 Android JSON 仍合并默认 Windows 字段
+	// 验证不完整的 Android JSON 仍合并默认 Windows 字段（EnableHumorReply 默认保持 true）
 	partial := `{"genKind":"anthropic","genBase":"https://api.anthropic.com","genModel":"claude-3-5-haiku-latest"}`
 	if err := writeTestFile(path, partial); err != nil {
 		t.Fatal(err)
 	}
 	s3 := NewConfigStore(path)
 	merged := s3.Get()
-	if merged.GenKind != "anthropic" || !merged.FastMode || !merged.AlwaysOnTop || merged.Hotkey != "alt+q" {
+	if merged.GenKind != "anthropic" || !merged.FastMode || !merged.AlwaysOnTop || merged.Hotkey != "alt+q" || !merged.EnableHumorReply || merged.ShortcutHumor != "alt+3" || merged.HumorGuidance != DefaultHumorGuidance {
 		t.Fatalf("partial merge failed: %+v", merged)
 	}
 }
@@ -438,8 +441,8 @@ func TestInstalledModeInsertGrabDraftAndAutoStart(t *testing.T) {
 	if err := json.Unmarshal(infoRec.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
 	}
-	if info["version"] != "1.1.1" || info["mode"] != "installed" || info["installed"] != true || info["directInsertMode"] != true || info["targetWindow"] != "微信" {
-		t.Fatalf("unexpected v1.1.1 installed info: %+v", info)
+	if info["version"] != "1.2.0" || info["mode"] != "installed" || info["installed"] != true || info["directInsertMode"] != true || info["targetWindow"] != "微信" {
+		t.Fatalf("unexpected v1.2.0 installed info: %+v", info)
 	}
 
 	// 2) /api/grab-draft 抓草稿

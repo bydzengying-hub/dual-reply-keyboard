@@ -21,7 +21,7 @@ var embeddedAppHTML string
 const (
 	appTitle       = "双版回信 Windows"
 	preferredPort  = 17835
-	appVersion     = "1.1.1"
+	appVersion     = "1.2.0"
 	portMarkerName = "dualreply-win.port"
 )
 
@@ -247,7 +247,7 @@ func (s *AppServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.store.Get())
 	case http.MethodPost:
 		prev := s.store.Get()
-		var next Config
+		next := DefaultConfigForMode(s.installed)
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
 			return

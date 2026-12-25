@@ -11,6 +11,7 @@ import (
 const (
 	DefaultBriefGuidance         = "1～2句话，直奔核心要点，口语自然、简洁利落，适合快速回复"
 	DefaultComprehensiveGuidance = "回应完整周全、条理清晰，涵盖对方关切点、必要说明与下一步建议，适合重要或复杂沟通"
+	DefaultHumorGuidance         = "轻松幽默、善意风趣，用恰到好处的俏皮或温柔自嘲拉近距离、缓和气氛，既传递核心意思又让人会心一笑（不油腻、不冒犯、不阴阳怪气）"
 )
 
 // Config 与 Android 端 JevConfig JSON 字段兼容，并包含 Windows 安装版/便携版配置项。
@@ -24,6 +25,8 @@ type Config struct {
 	DefaultLanguage       string `json:"defaultLanguage"`
 	BriefGuidance         string `json:"briefGuidance"`
 	ComprehensiveGuidance string `json:"comprehensiveGuidance"`
+	EnableHumorReply      bool   `json:"enableHumorReply"`
+	HumorGuidance         string `json:"humorGuidance"`
 	UserProfile           string `json:"userProfile"`
 	ShowChinesePreview    bool   `json:"showChinesePreview"`
 	FastMode              bool   `json:"fastMode"`
@@ -32,6 +35,7 @@ type Config struct {
 	ShortcutGrabDraft     string `json:"shortcutGrabDraft"`
 	ShortcutBrief         string `json:"shortcutBrief"`
 	ShortcutFull          string `json:"shortcutFull"`
+	ShortcutHumor         string `json:"shortcutHumor"`
 	AlwaysOnTop           bool   `json:"alwaysOnTop"`
 	AutoWatchClipboard    bool   `json:"autoWatchClipboard"`
 	DirectInsertMode      bool   `json:"directInsertMode"`
@@ -54,6 +58,8 @@ func DefaultConfigForMode(installed bool) Config {
 		DefaultLanguage:       "auto",
 		BriefGuidance:         DefaultBriefGuidance,
 		ComprehensiveGuidance: DefaultComprehensiveGuidance,
+		EnableHumorReply:      true,
+		HumorGuidance:         DefaultHumorGuidance,
 		UserProfile:           "",
 		ShowChinesePreview:    false,
 		FastMode:              true,
@@ -62,6 +68,7 @@ func DefaultConfigForMode(installed bool) Config {
 		ShortcutGrabDraft:     "alt+g",
 		ShortcutBrief:         "alt+1",
 		ShortcutFull:          "alt+2",
+		ShortcutHumor:         "alt+3",
 		AlwaysOnTop:           true,
 		AutoWatchClipboard:    false,
 		DirectInsertMode:      installed,
@@ -104,12 +111,17 @@ func NormalizeConfig(c Config) Config {
 	if c.ComprehensiveGuidance == "" {
 		c.ComprehensiveGuidance = DefaultComprehensiveGuidance
 	}
+	c.HumorGuidance = strings.TrimSpace(c.HumorGuidance)
+	if c.HumorGuidance == "" {
+		c.HumorGuidance = DefaultHumorGuidance
+	}
 
 	c.HTTPProxy = strings.TrimSpace(c.HTTPProxy)
 	c.Hotkey = NormalizeHotkeyOrDefault(c.Hotkey, "alt+q")
 	c.ShortcutGrabDraft = NormalizeHotkeyOrDefault(c.ShortcutGrabDraft, "alt+g")
 	c.ShortcutBrief = NormalizeHotkeyOrDefault(c.ShortcutBrief, "alt+1")
 	c.ShortcutFull = NormalizeHotkeyOrDefault(c.ShortcutFull, "alt+2")
+	c.ShortcutHumor = NormalizeHotkeyOrDefault(c.ShortcutHumor, "alt+3")
 	if c.Theme != "dark" {
 		c.Theme = "light"
 	}

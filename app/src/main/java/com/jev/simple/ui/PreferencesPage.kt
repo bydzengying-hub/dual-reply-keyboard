@@ -11,6 +11,7 @@ import android.widget.TextView
 import com.jev.simple.R
 import com.jev.simple.core.DEFAULT_BRIEF_GUIDANCE
 import com.jev.simple.core.DEFAULT_COMPREHENSIVE_GUIDANCE
+import com.jev.simple.core.DEFAULT_HUMOR_GUIDANCE
 import com.jev.simple.core.JevConfig
 import com.jev.simple.core.JevStore
 import com.jev.simple.core.ReplyLanguage
@@ -214,9 +215,55 @@ object PreferencesPage {
         )
         out += previewCard
 
-        // 简略版 / 全面版要求
+        // 开启/关闭「幽默版」第 3 张卡片（默认开启）
+        val humorToggleCard = Ui.card(ctx)
+        val humorToggleBtn = Ui.button(
+            ctx,
+            toggleLabel(cfg.enableHumorReply),
+            primary = cfg.enableHumorReply,
+            sizeSp = 13f,
+        )
+        humorToggleBtn.setOnClickListener {
+            val next = !JevStore.loadConfig().enableHumorReply
+            save { it.copy(enableHumorReply = next) }
+            humorToggleBtn.text = toggleLabel(next)
+            Ui.styleButton(ctx, humorToggleBtn, next)
+        }
+        humorToggleCard.addView(
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    Ui.label(
+                        ctx,
+                        "😄 开启「幽默版」第 3 张回复卡片",
+                        13f,
+                        R.color.text_primary,
+                        bold = true,
+                    ),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(Ui.space(ctx, 8, horizontal = true))
+                addView(
+                    humorToggleBtn,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 36)),
+                )
+            },
+        )
+        humorToggleCard.addView(Ui.space(ctx, 4))
+        humorToggleCard.addView(
+            Ui.label(
+                ctx,
+                "开启后（默认）每次流式输出 ⚡简略版、📄全面版 与 😄幽默版，以轻松善意的风趣语气拉近距离；正式严肃场合可随时关闭，仅输出前两版以进一步提速。",
+                11f,
+                R.color.text_secondary,
+            ),
+        )
+        out += humorToggleCard
+
+        // 各版文稿生成要求
         val guidanceCard = Ui.card(ctx)
-        guidanceCard.addView(Ui.label(ctx, "两版文稿生成要求", 14f, R.color.text_primary, bold = true))
+        guidanceCard.addView(Ui.label(ctx, "各版文稿生成要求", 14f, R.color.text_primary, bold = true))
         guidanceCard.addView(Ui.space(ctx, 6))
 
         guidanceCard.addView(Ui.label(ctx, "⚡ 简略版要求", 12f, R.color.brief_badge, bold = true))
@@ -235,12 +282,23 @@ object PreferencesPage {
         guidanceCard.addView(compEdit)
         guidanceCard.addView(Ui.space(ctx, 8))
 
+        guidanceCard.addView(Ui.label(ctx, "😄 幽默版要求", 12f, R.color.humor_badge, bold = true))
+        guidanceCard.addView(Ui.space(ctx, 4))
+        val humorEdit = Ui.edit(ctx, DEFAULT_HUMOR_GUIDANCE, cfg.humorGuidance, multiline = true).apply {
+            minLines = 2
+        }
+        guidanceCard.addView(humorEdit)
+        guidanceCard.addView(Ui.space(ctx, 8))
+
         var suppressWatch = false
         bindText(briefEdit) { v ->
             if (!suppressWatch) save { it.copy(briefGuidance = v.ifBlank { DEFAULT_BRIEF_GUIDANCE }) }
         }
         bindText(compEdit) { v ->
             if (!suppressWatch) save { it.copy(comprehensiveGuidance = v.ifBlank { DEFAULT_COMPREHENSIVE_GUIDANCE }) }
+        }
+        bindText(humorEdit) { v ->
+            if (!suppressWatch) save { it.copy(humorGuidance = v.ifBlank { DEFAULT_HUMOR_GUIDANCE }) }
         }
 
         val resetBtn = Ui.button(ctx, "恢复默认要求", false, 13f).apply {
@@ -249,10 +307,12 @@ object PreferencesPage {
                 try {
                     briefEdit.setText(DEFAULT_BRIEF_GUIDANCE)
                     compEdit.setText(DEFAULT_COMPREHENSIVE_GUIDANCE)
+                    humorEdit.setText(DEFAULT_HUMOR_GUIDANCE)
                     save {
                         it.copy(
                             briefGuidance = DEFAULT_BRIEF_GUIDANCE,
                             comprehensiveGuidance = DEFAULT_COMPREHENSIVE_GUIDANCE,
+                            humorGuidance = DEFAULT_HUMOR_GUIDANCE,
                         )
                     }
                 } finally {

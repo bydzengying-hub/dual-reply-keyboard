@@ -655,4 +655,166 @@ class DualReplyCoreTest {
         assertTrue(jsonWithDifferentHint.contains("额外修改要求"))
         assertTrue(jsonWithDifferentHint.contains("若草稿中明确指定了某种目标语言"))
     }
+
+    @Test
+    fun streamDraftParser_threeSectionsAndPartialHumorMarkerGuard() {
+        // 1) 全面版流式输出中，尾部出现 ===HUMOR=== 或 【幽默 的半截标记时绝不能泄漏到全面版
+        val p1 = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题！\n===FULL===\n收到，我周四上午发你。\n===HU",
+            finished = false,
+        )
+        assertEquals("好的，没问题！", p1.brief)
+        assertEquals("收到，我周四上午发你。", p1.comprehensive)
+        assertEquals("", p1.humor)
+        assertTrue(p1.briefDone)
+        assertFalse(p1.comprehensiveDone)
+        assertFalse(p1.humorDone)
+
+        val p2 = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题！\n===FULL===\n收到，我周四上午发你。\n=",
+            finished = false,
+        )
+        assertEquals("收到，我周四上午发你。", p2.comprehensive)
+        assertEquals("", p2.humor)
+
+        val p3 = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题！\n===FULL===\n收到，我周四上午发你。\n【幽默",
+            finished = false,
+        )
+        assertEquals("收到，我周四上午发你。", p3.comprehensive)
+        assertEquals("", p3.humor)
+
+        // 2) HUMOR 标记完整出现后，comprehensiveDone=true，humor 实时流式追加
+        val sMid = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题！\n===FULL===\n收到，我周四上午发你。\n===HUMOR===\n放心，我的键盘已经",
+            finished = false,
+        )
+        assertEquals("好的，没问题！", sMid.brief)
+        assertEquals("收到，我周四上午发你。", sMid.comprehensive)
+        assertEquals("放心，我的键盘已经", sMid.humor)
+        assertTrue(sMid.briefDone)
+        assertTrue(sMid.comprehensiveDone)
+        assertFalse(sMid.humorDone)
+
+        // 3) 流式完成三段齐全
+        val sDone = StreamDraftParser.parse(
+            "===BRIEF===\n好的，没问题！\n===FULL===\n收到，我周四上午发你。\n===HUMOR===\n放心，我的咖啡和键盘都已经进入战斗状态了，周四见！",
+            finished = true,
+        )
+        assertEquals("放心，我的咖啡和键盘都已经进入战斗状态了，周四见！", sDone.humor)
+        assertTrue(sDone.humorDone)
+
+        // 4) 结束时 JSON 3 字段兜底
+        val sJson = StreamDraftParser.parse(
+            """{"brief":"Ok!","comprehensive":"Sure, sounds great.","humor":"Deal—I'll bring my best thinking cap!"}""",
+            finished = true,
+        )
+        assertEquals("Ok!", sJson.brief)
+        assertEquals("Sure, sounds great.", sJson.comprehensive)
+        assertEquals("Deal—I'll bring my best thinking cap!", sJson.humor)
+        assertTrue(sJson.humorDone)
+
+        // 5) 模型仅返回 2 段时保持向后兼容
+        val sTwo = StreamDraftParser.parse("===BRIEF===\n好\n===FULL===\n没问题，明天发你。", finished = true)
+        assertEquals("好", sTwo.brief)
+        assertEquals("没问题，明天发你。", sTwo.comprehensive)
+        assertEquals("", sTwo.humor)
+        assertTrue(sTwo.humorDone)
+    }
+
+    @Test
+    fun parseDualDraft_withHumorAndChinesePreviewAndLabeledFallback() {
+        val rawJson = """
+            {
+              "incoming_zh": "对方问明天能否开会。",
+              "brief": "Sure, tomorrow at 3 PM works!",
+              "brief_zh": "好的，明天下午3点可以！",
+              "comprehensive": "Sounds good, let's meet tomorrow at 3 PM to go over the plan.",
+              "comprehensive_zh": "没问题，我们明天下午3点过一下方案。",
+              "humor": "Count me in—my calendar finally has a meeting I'm excited about!",
+              "humor_zh": "算我一个——我的日程表终于迎来了一个让人期待的会！"
+            }
+        """.trimIndent()
+        val parsed = DualReplyParser.parseDualDraft(rawJson)
+        assertEquals("Count me in—my calendar finally has a meeting I'm excited about!", parsed.humor)
+        assertEquals("算我一个——我的日程表终于迎来了一个让人期待的会！", parsed.humorZh)
+
+        // 译文与原文相同时去重 & 支持别名 key
+        val dupAndAlt = DualReplyParser.parseDualDraft(
+            """{"brief":"好","comprehensive":"好的收到","witty":"稳了，包在我身上！","humor_zh":"稳了，包在我身上！"}""",
+        )
+        assertEquals("稳了，包在我身上！", dupAndAlt.humor)
+        assertEquals("", dupAndAlt.humorZh)
+
+        // 中文三段纯文本兜底
+        val zhSections = """
+            简略版：周四有点忙，改周五吧。
+            全面版：不好意思周四排满了，我们改到周五下午三点聊可以吗？
+            幽默版：周四我的日程表已经挤成早高峰地铁啦，周五下午三点咱们宽松碰头怎么样？
+        """.trimIndent()
+        val zhParsed = DualReplyParser.parseDualDraft(zhSections)
+        assertEquals("周四有点忙，改周五吧。", zhParsed.brief)
+        assertTrue(zhParsed.comprehensive.contains("周五下午三点"))
+        assertTrue(zhParsed.humor.contains("早高峰地铁"))
+
+        // 英文三段纯文本兜底
+        val enSections = """
+            Brief: Friday works better for me.
+            Comprehensive: Thursday is packed on my side, so could we move to Friday at 3 PM?
+            Humor: My Thursday calendar is playing Tetris—how about Friday at 3 PM instead?
+        """.trimIndent()
+        val enParsed = DualReplyParser.parseDualDraft(enSections)
+        assertTrue(enParsed.humor.contains("Tetris"))
+
+        // 单条清洗剥离幽默版前缀
+        assertEquals("哈哈没问题！", DualReplyParser.cleanSingleText("幽默版：「哈哈没问题！」"))
+    }
+
+    @Test
+    fun promptBuilders_humorToggleAndGuidanceAndMoreHumorousRefine() {
+        val customRule = "带点温暖自嘲，但保持专业"
+        val cfgOn = JevConfig(enableHumorReply = true, humorGuidance = customRule)
+        val cfgOff = JevConfig(enableHumorReply = false, humorGuidance = customRule)
+
+        val streamOn = buildStreamDualReplyPrompt("Hi", "明天聊", ReplyStyle.NATURAL, ReplyIntent.AGREE, ReplyLanguage.ZH, cfgOn)
+        assertTrue(streamOn.contains(STREAM_HUMOR_MARKER))
+        assertTrue(streamOn.contains(customRule))
+        assertTrue(streamOn.contains("三段格式"))
+
+        val streamOff = buildStreamDualReplyPrompt("Hi", "明天聊", ReplyStyle.NATURAL, ReplyIntent.AGREE, ReplyLanguage.ZH, cfgOff)
+        assertFalse(streamOff.contains(STREAM_HUMOR_MARKER))
+        assertFalse(streamOff.contains(customRule))
+        assertTrue(streamOff.contains("两段格式"))
+
+        val polishStreamOn = buildStreamPolishPrompt("明天聊", ReplyStyle.NATURAL, ReplyLanguage.AUTO, cfgOn)
+        assertTrue(polishStreamOn.contains(STREAM_HUMOR_MARKER))
+        val polishStreamOff = buildStreamPolishPrompt("明天聊", ReplyStyle.NATURAL, ReplyLanguage.AUTO, cfgOff)
+        assertFalse(polishStreamOff.contains(STREAM_HUMOR_MARKER))
+
+        val jsonOnZh = buildDualReplyPrompt("Hi", null, ReplyStyle.NATURAL, ReplyIntent.AUTO, ReplyLanguage.EN, cfgOn.copy(showChinesePreview = true))
+        assertTrue(jsonOnZh.contains("\"humor\""))
+        assertTrue(jsonOnZh.contains("\"humor_zh\""))
+
+        val jsonOff = buildDualReplyPrompt("Hi", null, ReplyStyle.NATURAL, ReplyIntent.AUTO, ReplyLanguage.EN, cfgOff)
+        assertFalse(jsonOff.contains("\"humor\""))
+
+        val polishJsonOn = buildPolishDraftPrompt("tomorrow works", ReplyStyle.CASUAL, ReplyLanguage.EN, cfgOn)
+        assertTrue(polishJsonOn.contains("\"humor\""))
+        val polishJsonOff = buildPolishDraftPrompt("tomorrow works", ReplyStyle.CASUAL, ReplyLanguage.EN, cfgOff)
+        assertFalse(polishJsonOff.contains("\"humor\""))
+
+        assertEquals("more_humorous", RefineAction.MORE_HUMOROUS.id)
+        assertEquals("更幽默", RefineAction.MORE_HUMOROUS.label)
+        val refinePrompt = buildRefinePrompt("Hi", "Ok tomorrow", RefineAction.MORE_HUMOROUS, cfgOn)
+        assertTrue(refinePrompt.contains("更幽默"))
+
+        // 旧配置缺失 enableHumorReply 时默认开启；显式关闭后持久化保留
+        val legacyCfg = JevConfig.fromJson(JSONObject().put("fastMode", true))
+        assertTrue(legacyCfg.enableHumorReply)
+        assertEquals(DEFAULT_HUMOR_GUIDANCE, legacyCfg.humorGuidance)
+
+        val restoredOff = JevConfig.fromJson(cfgOff.toJson())
+        assertFalse(restoredOff.enableHumorReply)
+        assertEquals(customRule, restoredOff.humorGuidance)
+    }
 }

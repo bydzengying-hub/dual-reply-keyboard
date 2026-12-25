@@ -38,7 +38,7 @@ object PlaygroundPage {
         out += Ui.label(ctx, "试一试", 20f, R.color.text_primary, bold = true)
         out += Ui.label(
             ctx,
-            "粘贴一条中文、英文或匈牙利语消息，体验 SSE 流式秒出【简略版 → 全面版】，支持按需「查中文 / 译对方」及下方编辑自写。",
+            "粘贴一条中文、英文或匈牙利语消息，体验 SSE 流式秒出【简略版 → 全面版 → 幽默版】（可在「偏好」随时开关幽默版），支持按需「查中文 / 译对方」及下方编辑自写。",
             12f,
             R.color.text_secondary,
         )
@@ -106,7 +106,10 @@ object PlaygroundPage {
         ).apply { minLines = 4 }
         val editorStatus = Ui.label(ctx, "", 11f, R.color.text_secondary)
 
-        val runBtn = Ui.button(ctx, "生成 2 版回复（简略 + 全面）", primary = true, sizeSp = 15f).apply {
+        fun generateButtonLabel(enableHumor: Boolean): String =
+            if (enableHumor) "生成 3 版回复（简略 + 全面 + 幽默）" else "生成 2 版回复（简略 + 全面）"
+
+        val runBtn = Ui.button(ctx, generateButtonLabel(cfg.enableHumorReply), primary = true, sizeSp = 15f).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 46))
         }
 
@@ -130,6 +133,7 @@ object PlaygroundPage {
                         source = GenerationSource.CLIPBOARD,
                         sourceText = msg,
                         streaming = true,
+                        humorEnabled = latestCfg.enableHumorReply,
                     ),
                 )
             } else {
@@ -147,10 +151,13 @@ object PlaygroundPage {
                     onUpdate = { partial ->
                         withContext(Dispatchers.Main) {
                             holder.render(partial)
-                            status.text = if (partial.briefReady) {
-                                "⚡ 简略版已出 · 全面版流式补齐中 (%.1fs)".format(partial.elapsedSec)
-                            } else {
-                                "正在流式生成简略版 (%.1fs)…".format(partial.elapsedSec)
+                            status.text = when {
+                                partial.humorEnabled && partial.comprehensiveReady ->
+                                    "📄 全面版已出 · 😄 幽默版流式补齐中 (%.1fs)".format(partial.elapsedSec)
+                                partial.briefReady ->
+                                    "⚡ 简略版已出 · 全面版流式补齐中 (%.1fs)".format(partial.elapsedSec)
+                                else ->
+                                    "正在流式生成简略版 (%.1fs)…".format(partial.elapsedSec)
                             }
                         }
                     },
@@ -158,7 +165,7 @@ object PlaygroundPage {
                 holder.render(res)
                 status.text = if (res.fatalError != null) "生成失败" else "完成 · 总耗时 %.1f 秒".format(res.elapsedSec)
                 runBtn.isEnabled = true
-                runBtn.text = "生成 2 版回复（简略 + 全面）"
+                runBtn.text = generateButtonLabel(JevStore.loadConfig().enableHumorReply)
             }
         }
         out += runBtn
@@ -205,6 +212,22 @@ object PlaygroundPage {
         return Ui.page(ctx, out)
     }
 
+    private enum class DraftSlot(val badgeText: String, val badgeColorRes: Int) {
+        BRIEF("⚡ 简略版", R.color.brief_badge),
+        COMPREHENSIVE("📄 全面版", R.color.full_badge),
+        HUMOR("😄 幽默版", R.color.humor_badge),
+    }
+
+    private class CardViews(
+        val card: LinearLayout,
+        val body: TextView,
+        val count: TextView,
+        val zh: TextView,
+        val loadBtn: TextView,
+        val copyBtn: TextView,
+        val transBtn: TextView,
+    )
+
     private class ResultViewHolder(
         private val activity: MainActivity,
         private val ctx: Context,
@@ -216,18 +239,9 @@ object PlaygroundPage {
         private var currentRes: DualReplyResult? = null
         private var incomingZhView: TextView? = null
         private var translateIncomingBtn: TextView? = null
-        private var briefBody: TextView? = null
-        private var briefCount: TextView? = null
-        private var briefZh: TextView? = null
-        private var briefLoadBtn: TextView? = null
-        private var briefCopyBtn: TextView? = null
-        private var briefTranslateBtn: TextView? = null
-        private var compBody: TextView? = null
-        private var compCount: TextView? = null
-        private var compZh: TextView? = null
-        private var compLoadBtn: TextView? = null
-        private var compCopyBtn: TextView? = null
-        private var compTranslateBtn: TextView? = null
+        private var briefViews: CardViews? = null
+        private var compViews: CardViews? = null
+        private var humorViews: CardViews? = null
 
         fun reset() {
             built = false
@@ -253,6 +267,12 @@ object PlaygroundPage {
                 built = true
             }
             updateInPlace(res)
+        }
+
+        private fun textOf(slot: DraftSlot, res: DualReplyResult?): String = when (slot) {
+            DraftSlot.BRIEF -> res?.brief.orEmpty()
+            DraftSlot.COMPREHENSIVE -> res?.comprehensive.orEmpty()
+            DraftSlot.HUMOR -> res?.humor.orEmpty()
         }
 
         private fun buildCards() {
@@ -296,14 +316,15 @@ object PlaygroundPage {
             srcCard.addView(inZh)
             children += srcCard
 
-            children += buildDraftCard(isBrief = true)
-            children += buildDraftCard(isBrief = false)
+            briefViews = buildDraftCard(DraftSlot.BRIEF).also { children += it.card }
+            compViews = buildDraftCard(DraftSlot.COMPREHENSIVE).also { children += it.card }
+            humorViews = buildDraftCard(DraftSlot.HUMOR).also { children += it.card }
             host.addView(Ui.stack(ctx, vertical = true, spacingDp = 8, children = children))
         }
 
-        private fun buildDraftCard(isBrief: Boolean): LinearLayout {
-            val badgeText = if (isBrief) "⚡ 简略版" else "📄 全面版"
-            val badgeColorRes = if (isBrief) R.color.brief_badge else R.color.full_badge
+        private fun buildDraftCard(slot: DraftSlot): CardViews {
+            val badgeText = slot.badgeText
+            val badgeColorRes = slot.badgeColorRes
 
             val card = Ui.card(ctx)
             val countView = Ui.label(ctx, "", 11f, R.color.text_secondary)
@@ -311,7 +332,7 @@ object PlaygroundPage {
             val transBtn = Ui.button(ctx, "查中文", false, 11f).apply {
                 setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 3), Ui.dp(ctx, 8), Ui.dp(ctx, 3))
                 setOnClickListener {
-                    val bodyText = (if (isBrief) currentRes?.brief else currentRes?.comprehensive).orEmpty().trim()
+                    val bodyText = textOf(slot, currentRes).trim()
                     if (bodyText.isEmpty()) return@setOnClickListener
                     zhView.apply {
                         text = "正在翻译中文对照…"
@@ -346,7 +367,7 @@ object PlaygroundPage {
 
             val loadBtn = Ui.button(ctx, "加载到下方编辑", true, 12f).apply {
                 setOnClickListener {
-                    val text = (if (isBrief) currentRes?.brief else currentRes?.comprehensive).orEmpty().trim()
+                    val text = textOf(slot, currentRes).trim()
                     if (text.isEmpty()) return@setOnClickListener
                     editorInput.setText(text)
                     editorInput.setSelection(text.length)
@@ -356,7 +377,7 @@ object PlaygroundPage {
             }
             val copyBtn = Ui.button(ctx, "复制这版", false, 12f).apply {
                 setOnClickListener {
-                    val text = (if (isBrief) currentRes?.brief else currentRes?.comprehensive).orEmpty().trim()
+                    val text = textOf(slot, currentRes).trim()
                     if (text.isEmpty()) return@setOnClickListener
                     copyToClipboard(ctx, text)
                     statusLabel.text = "✅ 已复制「$badgeText」纯净正文"
@@ -370,22 +391,15 @@ object PlaygroundPage {
                 addView(copyBtn)
             })
 
-            if (isBrief) {
-                briefBody = bodyView
-                briefCount = countView
-                briefZh = zhView
-                briefLoadBtn = loadBtn
-                briefCopyBtn = copyBtn
-                briefTranslateBtn = transBtn
-            } else {
-                compBody = bodyView
-                compCount = countView
-                compZh = zhView
-                compLoadBtn = loadBtn
-                compCopyBtn = copyBtn
-                compTranslateBtn = transBtn
-            }
-            return card
+            return CardViews(
+                card = card,
+                body = bodyView,
+                count = countView,
+                zh = zhView,
+                loadBtn = loadBtn,
+                copyBtn = copyBtn,
+                transBtn = transBtn,
+            )
         }
 
         private fun updateInPlace(res: DualReplyResult) {
@@ -397,35 +411,64 @@ object PlaygroundPage {
             }
 
             val hasBrief = res.brief.isNotBlank()
-            briefBody?.text = if (hasBrief) res.brief else "正在流式生成简略版…"
-            briefCount?.text = if (hasBrief) "${res.brief.length} 字" else "生成中"
-            if (res.briefZh.isNotBlank()) {
-                briefZh?.apply {
-                    text = "中文对照：${res.briefZh}"
-                    visibility = View.VISIBLE
+            briefViews?.let { v ->
+                v.body.text = if (hasBrief) res.brief else "正在流式生成简略版…"
+                v.count.text = if (hasBrief) "${res.brief.length} 字" else "生成中"
+                if (res.briefZh.isNotBlank()) {
+                    v.zh.text = "中文对照：${res.briefZh}"
+                    v.zh.visibility = View.VISIBLE
+                } else {
+                    v.zh.visibility = View.GONE
                 }
+                v.loadBtn.isEnabled = hasBrief
+                v.copyBtn.isEnabled = hasBrief
+                v.transBtn.isEnabled = hasBrief
             }
-            briefLoadBtn?.isEnabled = hasBrief
-            briefCopyBtn?.isEnabled = hasBrief
-            briefTranslateBtn?.isEnabled = hasBrief
 
             val hasComp = res.comprehensive.isNotBlank()
-            compBody?.text = when {
-                hasComp -> res.comprehensive
-                res.streaming && hasBrief -> "简略版已出，全面版正在流式生成…"
-                res.streaming -> "等待简略版完成后继续生成…"
-                else -> "（未返回全面版）"
+            compViews?.let { v ->
+                v.body.text = when {
+                    hasComp -> res.comprehensive
+                    res.streaming && hasBrief -> "简略版已出，全面版正在流式生成…"
+                    res.streaming -> "等待简略版完成后继续生成…"
+                    else -> "（未返回全面版）"
+                }
+                v.count.text = if (hasComp) "${res.comprehensive.length} 字" else if (res.streaming) "排队中" else "0 字"
+                if (res.comprehensiveZh.isNotBlank()) {
+                    v.zh.text = "中文对照：${res.comprehensiveZh}"
+                    v.zh.visibility = View.VISIBLE
+                } else {
+                    v.zh.visibility = View.GONE
+                }
+                v.loadBtn.isEnabled = hasComp
+                v.copyBtn.isEnabled = hasComp
+                v.transBtn.isEnabled = hasComp && (!res.streaming || res.comprehensiveReady)
             }
-            compCount?.text = if (hasComp) "${res.comprehensive.length} 字" else if (res.streaming) "排队中" else "0 字"
-            if (res.comprehensiveZh.isNotBlank()) {
-                compZh?.apply {
-                    text = "中文对照：${res.comprehensiveZh}"
-                    visibility = View.VISIBLE
+
+            humorViews?.let { v ->
+                v.card.visibility = if (res.humorEnabled) View.VISIBLE else View.GONE
+                if (res.humorEnabled) {
+                    val hasHumor = res.humor.isNotBlank()
+                    v.body.text = when {
+                        hasHumor -> res.humor
+                        res.streaming && hasComp -> "全面版已出，幽默版正在流式生成…"
+                        res.streaming && hasBrief -> "简略版已出，紧随全面版生成幽默版…"
+                        res.streaming -> "等待前两版完成后生成幽默版…"
+                        else -> "（未返回幽默版）"
+                    }
+                    v.count.text = if (hasHumor) "${res.humor.length} 字" else if (res.streaming) "排队中" else "0 字"
+                    if (res.humorZh.isNotBlank()) {
+                        v.zh.text = "中文对照：${res.humorZh}"
+                        v.zh.visibility = View.VISIBLE
+                    } else {
+                        v.zh.visibility = View.GONE
+                    }
+                    v.loadBtn.isEnabled = hasHumor
+                    v.copyBtn.isEnabled = hasHumor
+                    v.transBtn.isEnabled = hasHumor && !res.streaming
                 }
             }
-            compLoadBtn?.isEnabled = hasComp
-            compCopyBtn?.isEnabled = hasComp
-            compTranslateBtn?.isEnabled = hasComp && !res.streaming
+
             translateIncomingBtn?.isEnabled = res.sourceText.isNotBlank()
         }
     }

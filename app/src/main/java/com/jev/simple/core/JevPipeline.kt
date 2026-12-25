@@ -16,12 +16,16 @@ data class DualReplyResult(
     val userHint: String? = null,
     val brief: String = "",
     val comprehensive: String = "",
+    val humor: String = "",
     val briefZh: String = "",
     val comprehensiveZh: String = "",
+    val humorZh: String = "",
     val incomingZh: String = "",
     val elapsedSec: Double = 0.0,
     val streaming: Boolean = false,
     val briefReady: Boolean = false,
+    val comprehensiveReady: Boolean = false,
+    val humorEnabled: Boolean = true,
     val fatalError: String? = null,
 )
 
@@ -50,12 +54,14 @@ class JevPipeline(private val cfg: JevConfig) {
         val msg = incomingMessage.trim()
         val hint = userHint?.trim()?.takeIf { it.isNotEmpty() }
         val source = if (hint != null) GenerationSource.CLIPBOARD_WITH_HINT else GenerationSource.CLIPBOARD
+        val humorEnabled = cfg.enableHumorReply
 
         if (msg.isEmpty()) {
             return DualReplyResult(
                 source = source,
                 sourceText = "",
                 userHint = hint,
+                humorEnabled = humorEnabled,
                 fatalError = "剪贴板是空的：请先在聊天软件里长按对方消息点「复制」，再回来生成回复。",
             )
         }
@@ -64,6 +70,7 @@ class JevPipeline(private val cfg: JevConfig) {
                 source = source,
                 sourceText = msg,
                 userHint = hint,
+                humorEnabled = humorEnabled,
                 fatalError = "请先打开「双版回信」App →「模型」页填写 API Key。",
             )
         }
@@ -72,6 +79,7 @@ class JevPipeline(private val cfg: JevConfig) {
             if (!cfg.showChinesePreview) {
                 var lastEmitMs = 0L
                 var prevBriefDone = false
+                var prevCompDone = false
                 val finalRaw = draft.streamDualReply(
                     incomingMessage = msg,
                     userDraftHint = hint,
@@ -82,9 +90,10 @@ class JevPipeline(private val cfg: JevConfig) {
                     if (onUpdate == null) return@streamDualReply
                     val snap = StreamDraftParser.parse(accumulated, finished = false)
                     val now = System.currentTimeMillis()
-                    val flippedDone = !prevBriefDone && snap.briefDone
+                    val flippedDone = (!prevBriefDone && snap.briefDone) || (!prevCompDone && snap.comprehensiveDone)
                     if (flippedDone || now - lastEmitMs >= STREAM_THROTTLE_MS) {
                         prevBriefDone = snap.briefDone
+                        prevCompDone = snap.comprehensiveDone
                         lastEmitMs = now
                         onUpdate(
                             DualReplyResult(
@@ -93,15 +102,18 @@ class JevPipeline(private val cfg: JevConfig) {
                                 userHint = hint,
                                 brief = snap.brief,
                                 comprehensive = snap.comprehensive,
+                                humor = if (humorEnabled) snap.humor else "",
                                 elapsedSec = elapsed(),
                                 streaming = true,
                                 briefReady = snap.briefDone || snap.brief.isNotEmpty(),
+                                comprehensiveReady = snap.comprehensiveDone || snap.comprehensive.isNotEmpty(),
+                                humorEnabled = humorEnabled,
                             ),
                         )
                     }
                 }
                 val finalSnap = StreamDraftParser.parse(finalRaw, finished = true)
-                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank()) {
+                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank() && finalSnap.humor.isBlank()) {
                     throw JevErrors.emptyReply()
                 }
                 DualReplyResult(
@@ -110,9 +122,12 @@ class JevPipeline(private val cfg: JevConfig) {
                     userHint = hint,
                     brief = finalSnap.brief,
                     comprehensive = finalSnap.comprehensive,
+                    humor = if (humorEnabled) finalSnap.humor else "",
                     elapsedSec = elapsed(),
                     streaming = false,
                     briefReady = true,
+                    comprehensiveReady = true,
+                    humorEnabled = humorEnabled,
                 )
             } else {
                 val dual = draft.generateDualReply(
@@ -128,12 +143,16 @@ class JevPipeline(private val cfg: JevConfig) {
                     userHint = hint,
                     brief = dual.brief,
                     comprehensive = dual.comprehensive,
+                    humor = if (humorEnabled) dual.humor else "",
                     briefZh = dual.briefZh,
                     comprehensiveZh = dual.comprehensiveZh,
+                    humorZh = if (humorEnabled) dual.humorZh else "",
                     incomingZh = dual.incomingZh,
                     elapsedSec = elapsed(),
                     streaming = false,
                     briefReady = true,
+                    comprehensiveReady = true,
+                    humorEnabled = humorEnabled,
                 )
             }
         } catch (e: CancellationException) {
@@ -144,6 +163,7 @@ class JevPipeline(private val cfg: JevConfig) {
                 sourceText = msg,
                 userHint = hint,
                 elapsedSec = elapsed(),
+                humorEnabled = humorEnabled,
                 fatalError = e.message ?: "生成失败，请检查网络与模型配置。",
             )
         }
@@ -161,11 +181,13 @@ class JevPipeline(private val cfg: JevConfig) {
 
         val text = userDraft.trim()
         val hint = userHint?.trim()?.takeIf { it.isNotEmpty() }
+        val humorEnabled = cfg.enableHumorReply
         if (text.isEmpty()) {
             return DualReplyResult(
                 source = GenerationSource.USER_DRAFT,
                 sourceText = "",
                 userHint = hint,
+                humorEnabled = humorEnabled,
                 fatalError = "当前输入框里没有文字：请先用打字键盘输入你的想法或草稿，再点「润色我写的内容」。",
             )
         }
@@ -174,6 +196,7 @@ class JevPipeline(private val cfg: JevConfig) {
                 source = GenerationSource.USER_DRAFT,
                 sourceText = text,
                 userHint = hint,
+                humorEnabled = humorEnabled,
                 fatalError = "请先打开「双版回信」App →「模型」页填写 API Key。",
             )
         }
@@ -182,6 +205,7 @@ class JevPipeline(private val cfg: JevConfig) {
             if (!cfg.showChinesePreview) {
                 var lastEmitMs = 0L
                 var prevBriefDone = false
+                var prevCompDone = false
                 val finalRaw = draft.streamPolishDraft(
                     userDraft = text,
                     style = style,
@@ -191,9 +215,10 @@ class JevPipeline(private val cfg: JevConfig) {
                     if (onUpdate == null) return@streamPolishDraft
                     val snap = StreamDraftParser.parse(accumulated, finished = false)
                     val now = System.currentTimeMillis()
-                    val flippedDone = !prevBriefDone && snap.briefDone
+                    val flippedDone = (!prevBriefDone && snap.briefDone) || (!prevCompDone && snap.comprehensiveDone)
                     if (flippedDone || now - lastEmitMs >= STREAM_THROTTLE_MS) {
                         prevBriefDone = snap.briefDone
+                        prevCompDone = snap.comprehensiveDone
                         lastEmitMs = now
                         onUpdate(
                             DualReplyResult(
@@ -202,15 +227,18 @@ class JevPipeline(private val cfg: JevConfig) {
                                 userHint = hint,
                                 brief = snap.brief,
                                 comprehensive = snap.comprehensive,
+                                humor = if (humorEnabled) snap.humor else "",
                                 elapsedSec = elapsed(),
                                 streaming = true,
                                 briefReady = snap.briefDone || snap.brief.isNotEmpty(),
+                                comprehensiveReady = snap.comprehensiveDone || snap.comprehensive.isNotEmpty(),
+                                humorEnabled = humorEnabled,
                             ),
                         )
                     }
                 }
                 val finalSnap = StreamDraftParser.parse(finalRaw, finished = true)
-                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank()) {
+                if (finalSnap.brief.isBlank() && finalSnap.comprehensive.isBlank() && finalSnap.humor.isBlank()) {
                     throw JevErrors.emptyReply()
                 }
                 DualReplyResult(
@@ -219,9 +247,12 @@ class JevPipeline(private val cfg: JevConfig) {
                     userHint = hint,
                     brief = finalSnap.brief,
                     comprehensive = finalSnap.comprehensive,
+                    humor = if (humorEnabled) finalSnap.humor else "",
                     elapsedSec = elapsed(),
                     streaming = false,
                     briefReady = true,
+                    comprehensiveReady = true,
+                    humorEnabled = humorEnabled,
                 )
             } else {
                 val dual = draft.polishUserDraft(
@@ -236,11 +267,15 @@ class JevPipeline(private val cfg: JevConfig) {
                     userHint = hint,
                     brief = dual.brief,
                     comprehensive = dual.comprehensive,
+                    humor = if (humorEnabled) dual.humor else "",
                     briefZh = dual.briefZh,
                     comprehensiveZh = dual.comprehensiveZh,
+                    humorZh = if (humorEnabled) dual.humorZh else "",
                     elapsedSec = elapsed(),
                     streaming = false,
                     briefReady = true,
+                    comprehensiveReady = true,
+                    humorEnabled = humorEnabled,
                 )
             }
         } catch (e: CancellationException) {
@@ -251,6 +286,7 @@ class JevPipeline(private val cfg: JevConfig) {
                 sourceText = text,
                 userHint = hint,
                 elapsedSec = elapsed(),
+                humorEnabled = humorEnabled,
                 fatalError = e.message ?: "润色失败，请检查网络与模型配置。",
             )
         }

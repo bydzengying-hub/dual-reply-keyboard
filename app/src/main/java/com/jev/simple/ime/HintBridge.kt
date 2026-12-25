@@ -166,6 +166,7 @@ object HintBridge {
             userHint = hintOrNull,
             streaming = true,
             briefReady = false,
+            humorEnabled = cfg.enableHumorReply,
         )
         latestBgResult = initialResult
         popupPreviewListener?.invoke(initialResult)

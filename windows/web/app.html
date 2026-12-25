@@ -19,6 +19,8 @@
       --on-brand: #ffffff;
       --emerald: #1e8e5a;
       --emerald-soft: rgba(30, 142, 90, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.13);
       --danger: #dc2626;
       --danger-soft: rgba(220, 38, 38, 0.1);
       --warn: #b45309;
@@ -45,6 +47,8 @@
       --on-brand: #ffffff;
       --emerald: #34d399;
       --emerald-soft: rgba(52, 211, 153, 0.16);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.16);
       --danger: #f87171;
       --danger-soft: rgba(248, 113, 113, 0.15);
       --warn: #fbbf24;
@@ -365,6 +369,11 @@
       color: var(--brand);
     }
 
+    .draft-badge.humor {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
     .draft-body {
       font-size: 13.5px;
       line-height: 1.6;
@@ -681,10 +690,36 @@
 
           <div id="full-refine-row" class="refine-row hidden"></div>
         </article>
+
+        <!-- 😄 幽默版 -->
+        <article id="humor-card" class="card">
+          <div class="row-between">
+            <div class="row-left">
+              <span class="draft-badge humor">😄 幽默版</span>
+              <span id="humor-status" class="chips-label"></span>
+            </div>
+            <div class="row-left">
+              <button type="button" id="btn-humor-zh">查中文</button>
+              <button type="button" id="btn-humor-edit">直接编辑</button>
+            </div>
+          </div>
+
+          <div id="humor-body" class="draft-body"></div>
+          <textarea id="humor-editor" class="hidden" rows="3"></textarea>
+          <div id="humor-zh-box" class="zh-note hidden"></div>
+
+          <div class="draft-actions">
+            <button type="button" id="btn-humor-copy" class="primary copy-main">复制正文 (Alt+3)</button>
+            <button type="button" id="btn-humor-copy-only" class="hidden">仅复制</button>
+            <button type="button" id="btn-humor-refine">AI 微调 ▾</button>
+          </div>
+
+          <div id="humor-refine-row" class="refine-row hidden"></div>
+        </article>
       </section>
 
       <div id="shortcut-hint" class="shortcut-hint">
-        快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送
+        快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>Alt+1 / Alt+2 / Alt+3</strong> 复制纯净正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送
       </div>
     </main>
 
@@ -750,6 +785,10 @@
           <input id="cfg-showzh" type="checkbox" />
           <span>生成时自动附带中文对照（开启会稍慢；关闭仍可在卡片旁点「查中文」）</span>
         </label>
+        <label class="check-row">
+          <input id="cfg-enable-humor" type="checkbox" checked />
+          <span>开启「😄 幽默版」第 3 张回复卡片（轻松善意、拉近距离；正式场合可随时关闭）</span>
+        </label>
 
         <div class="form-field">
           <label for="cfg-profile">我的身份 / 个人背景（可选，例如岗位与沟通习惯）</label>
@@ -765,6 +804,11 @@
             <label for="cfg-full-rule">📄 全面版写作要求</label>
             <input id="cfg-full-rule" type="text" />
           </div>
+        </div>
+
+        <div class="form-field">
+          <label for="cfg-humor-rule">😄 幽默版写作要求</label>
+          <input id="cfg-humor-rule" type="text" />
         </div>
       </div>
 
@@ -854,6 +898,13 @@
               <button type="button" id="btn-sc-full-clear">关闭</button>
             </div>
           </div>
+          <div class="form-field">
+            <label for="cfg-sc-humor">😄 幽默版（填入 / 复制正文）</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="cfg-sc-humor" class="hotkey-recorder" type="text" readonly value="Alt+3" style="flex: 1;" />
+              <button type="button" id="btn-sc-humor-clear">关闭</button>
+            </div>
+          </div>
         </div>
         <div id="sc-status-msg" class="chips-label"></div>
       </div>
@@ -882,6 +933,7 @@
       // ==================== 配置与预设（与 Android JevModel.kt 对齐） ====================
       var DEFAULT_BRIEF_GUIDANCE = "1～2句话，直奔核心要点，口语自然、简洁利落，适合快速回复";
       var DEFAULT_COMPREHENSIVE_GUIDANCE = "回应完整周全、条理清晰，涵盖对方关切点、必要说明与下一步建议，适合重要或复杂沟通";
+      var DEFAULT_HUMOR_GUIDANCE = "轻松幽默、善意风趣，用恰到好处的俏皮或温柔自嘲拉近距离、缓和气氛，既传递核心意思又让人会心一笑（不油腻、不冒犯、不阴阳怪气）";
 
       var PRESETS = [
         { id: "openai", name: "OpenAI 官方", kind: "openai", base: "https://api.openai.com/v1", model: "gpt-4o-mini", keyHint: "platform.openai.com 的 sk-…", defaultExtraJSON: "" },
@@ -920,6 +972,7 @@
 
       var REFINE_ACTIONS = [
         { id: "softer", label: "更委婉", instruction: "保留核心意思不变，把语气改得更温和、顾及对方感受、更容易接受。" },
+        { id: "more_humorous", label: "更幽默", instruction: "保留核心意思与分寸感，加入恰到好处的善意幽默、轻松俏皮或温和自嘲，让对方感受到善意与轻松的交流氛围（自然得体、不油腻、不冒犯）。" },
         { id: "more_formal", label: "更正式", instruction: "保留核心意思不变，把措辞调整为更专业、礼貌、书面得体的职场或正式沟通语气。" },
         { id: "shorter", label: "再简短", instruction: "保留最核心的意思，大幅精简字数，去掉铺垫，做到简明扼要。" },
         { id: "more_detailed", label: "更详细", instruction: "保留原有态度与要点，补充必要的背景说明、贴心细节或明确下一步安排，让内容更周全。" },
@@ -1079,6 +1132,8 @@
         defaultLanguage: "auto",
         briefGuidance: DEFAULT_BRIEF_GUIDANCE,
         comprehensiveGuidance: DEFAULT_COMPREHENSIVE_GUIDANCE,
+        enableHumorReply: true,
+        humorGuidance: DEFAULT_HUMOR_GUIDANCE,
         userProfile: "",
         showChinesePreview: false,
         fastMode: true,
@@ -1087,6 +1142,7 @@
         shortcutGrabDraft: "alt+g",
         shortcutBrief: "alt+1",
         shortcutFull: "alt+2",
+        shortcutHumor: "alt+3",
         alwaysOnTop: true,
         autoWatchClipboard: false,
         directInsertMode: false,
@@ -1109,6 +1165,8 @@
           defaultLanguage: langId,
           briefGuidance: (typeof o.briefGuidance === "string" && o.briefGuidance.trim()) ? o.briefGuidance.trim() : DEFAULT_BRIEF_GUIDANCE,
           comprehensiveGuidance: (typeof o.comprehensiveGuidance === "string" && o.comprehensiveGuidance.trim()) ? o.comprehensiveGuidance.trim() : DEFAULT_COMPREHENSIVE_GUIDANCE,
+          enableHumorReply: o.enableHumorReply === undefined ? true : Boolean(o.enableHumorReply),
+          humorGuidance: (typeof o.humorGuidance === "string" && o.humorGuidance.trim()) ? o.humorGuidance.trim() : DEFAULT_HUMOR_GUIDANCE,
           userProfile: typeof o.userProfile === "string" ? o.userProfile : "",
           showChinesePreview: Boolean(o.showChinesePreview),
           fastMode: o.fastMode === undefined ? true : Boolean(o.fastMode),
@@ -1117,6 +1175,7 @@
           shortcutGrabDraft: normalizeHotkeySpec(o.shortcutGrabDraft, "alt+g"),
           shortcutBrief: normalizeHotkeySpec(o.shortcutBrief, "alt+1"),
           shortcutFull: normalizeHotkeySpec(o.shortcutFull, "alt+2"),
+          shortcutHumor: normalizeHotkeySpec(o.shortcutHumor, "alt+3"),
           alwaysOnTop: o.alwaysOnTop === undefined ? true : Boolean(o.alwaysOnTop),
           autoWatchClipboard: Boolean(o.autoWatchClipboard),
           directInsertMode: Boolean(o.directInsertMode),
@@ -1128,6 +1187,7 @@
       // ==================== URL、思考参数与流式 解析核心 ====================
       var STREAM_BRIEF_MARKER = "===BRIEF===";
       var STREAM_FULL_MARKER = "===FULL===";
+      var STREAM_HUMOR_MARKER = "===HUMOR===";
       var POLISH_AUTO_LANGUAGE_RULE = "默认使用与草稿相同的语言；若草稿中明确指定了某种目标语言（如英文/匈牙利语/中文），则按指定语言输出。";
       var THINKING_KEYS = ["reasoning_effort", "thinking_budget", "thinking_config", "enable_thinking", "extra_body"];
 
@@ -1211,6 +1271,10 @@
       }
 
       // ==================== Prompt 工程 ====================
+      function shouldIncludeHumor(cfg) {
+        return !cfg || cfg.enableHumorReply === undefined ? true : Boolean(cfg.enableHumorReply);
+      }
+
       function buildStreamDualReplyPrompt(incomingMessage, userDraftHint, style, intent, language, cfg) {
         var profile = String((cfg && cfg.userProfile) || "").trim();
         var profileBlock = profile ? "我的背景：" + profile + "\n" : "";
@@ -1218,6 +1282,22 @@
         var hintBlock = hint ? "我的要点：「" + hint + "」\n" : "";
         var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
         var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var includeHumor = shouldIncludeHumor(cfg);
+        var humorRule = String((cfg && cfg.humorGuidance) || "").trim() || DEFAULT_HUMOR_GUIDANCE;
+
+        var sectionsSpec = includeHumor
+          ? "严格按下方三段格式输出可直接发送的纯文本，不要任何前缀、引号、Markdown 加粗或额外解释：\n" +
+            STREAM_BRIEF_MARKER + "\n" +
+            "（" + briefRule + "）\n" +
+            STREAM_FULL_MARKER + "\n" +
+            "（" + compRule + "）\n" +
+            STREAM_HUMOR_MARKER + "\n" +
+            "（" + humorRule + "）"
+          : "严格按下方两段格式输出可直接发送的纯文本，不要任何前缀、引号、Markdown 加粗或额外解释：\n" +
+            STREAM_BRIEF_MARKER + "\n" +
+            "（" + briefRule + "）\n" +
+            STREAM_FULL_MARKER + "\n" +
+            "（" + compRule + "）";
 
         return "手机聊天回复助手（支持中/英/匈三语，适用 WhatsApp/Viber/微信/短信）。\n" +
           "对方消息：「" + String(incomingMessage || "").trim() + "」\n" +
@@ -1225,11 +1305,7 @@
           "语言：" + language.promptRule + "\n" +
           "语气：" + style.label + "（" + style.promptRule + "）\n" +
           "态度：" + intent.label + "（" + intent.promptRule + "）\n\n" +
-          "严格按下方两段格式输出可直接发送的纯文本，不要任何前缀、引号、Markdown 加粗或额外解释：\n" +
-          STREAM_BRIEF_MARKER + "\n" +
-          "（" + briefRule + "）\n" +
-          STREAM_FULL_MARKER + "\n" +
-          "（" + compRule + "）";
+          sectionsSpec;
       }
 
       function buildStreamPolishPrompt(userDraft, style, language, cfg, userDraftHint) {
@@ -1241,17 +1317,29 @@
         var langRule = language.id === "auto" ? POLISH_AUTO_LANGUAGE_RULE : language.promptRule;
         var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
         var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var includeHumor = shouldIncludeHumor(cfg);
+        var humorRule = String((cfg && cfg.humorGuidance) || "").trim() || DEFAULT_HUMOR_GUIDANCE;
+
+        var sectionsSpec = includeHumor
+          ? "严格按下方三段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：\n" +
+            STREAM_BRIEF_MARKER + "\n" +
+            "（" + briefRule + "）\n" +
+            STREAM_FULL_MARKER + "\n" +
+            "（" + compRule + "）\n" +
+            STREAM_HUMOR_MARKER + "\n" +
+            "（" + humorRule + "）"
+          : "严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：\n" +
+            STREAM_BRIEF_MARKER + "\n" +
+            "（" + briefRule + "）\n" +
+            STREAM_FULL_MARKER + "\n" +
+            "（" + compRule + "）";
 
         return "手机聊天草稿润色助手（支持中/英/匈三语）。保留原意改写下面这段草稿：\n" +
           "「" + cleanDraft + "」\n" +
           hintBlock + profileBlock +
           "语言：" + langRule + "\n" +
           "语气：" + style.label + "（" + style.promptRule + "）\n\n" +
-          "严格按下方两段格式输出可直接发送的纯文本，不要前缀、引号或额外解释：\n" +
-          STREAM_BRIEF_MARKER + "\n" +
-          "（" + briefRule + "）\n" +
-          STREAM_FULL_MARKER + "\n" +
-          "（" + compRule + "）";
+          sectionsSpec;
       }
 
       function buildDualReplyPrompt(incomingMessage, userDraftHint, style, intent, language, cfg) {
@@ -1261,25 +1349,41 @@
         var hintBlock = hint ? "\n我目前想表达的要点/草稿（务必据此作答）：\n「" + hint + "」\n" : "";
         var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
         var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var includeHumor = shouldIncludeHumor(cfg);
+        var humorRule = String((cfg && cfg.humorGuidance) || "").trim() || DEFAULT_HUMOR_GUIDANCE;
         var showZh = Boolean(cfg && cfg.showChinesePreview);
-        var schemaRule = showZh
-          ? '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"incoming_zh": "...", "brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - incoming_zh：用 1 句简练中文概括对方来信核心意思（若对方原文已经是中文，则填空字符串 ""）。\n   - brief / comprehensive：目标语言的真实可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文，方便用户核对（若回复本身是中文，则填空字符串 ""）。'
-          : '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+
+        var versionIntro = includeHumor
+          ? "请根据以下要求，生成【简略版】、【全面版】和【幽默版】三版可直接发送的回复文稿："
+          : "请根据以下要求，生成【简略版】和【全面版】两版可直接发送的回复文稿：";
+        var humorReqLine = includeHumor ? ("\n- 幽默版要求（humor）：" + humorRule) : "";
+        var fieldsLabel = includeHumor ? "brief、comprehensive 和 humor" : "brief 和 comprehensive";
+
+        var schemaRule;
+        if (includeHumor && showZh) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"incoming_zh": "...", "brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "...", "humor": "...", "humor_zh": "..."}\n   - incoming_zh：用 1 句简练中文概括对方来信核心意思（若对方原文已经是中文，则填空字符串 ""）。\n   - brief / comprehensive / humor：目标语言的真实可发送回复正文。\n   - brief_zh / comprehensive_zh / humor_zh：对应三版回复的准确中文译文，方便用户核对（若回复本身是中文，则填空字符串 ""）。';
+        } else if (includeHumor) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "...", "humor": "..."}';
+        } else if (showZh) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"incoming_zh": "...", "brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - incoming_zh：用 1 句简练中文概括对方来信核心意思（若对方原文已经是中文，则填空字符串 ""）。\n   - brief / comprehensive：目标语言的真实可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文，方便用户核对（若回复本身是中文，则填空字符串 ""）。';
+        } else {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+        }
 
         return "你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复助手，适用于 WhatsApp、Viber、微信、短信（Messages）等日常与工作即时通讯场景。\n" +
           "对方发来以下消息（可能包含多条或上下文引用）：\n" +
           "「" + String(incomingMessage || "").trim() + "」\n" +
           hintBlock + profileBlock + "\n" +
-          "请根据以下要求，生成【简略版】和【全面版】两版可直接发送的回复文稿：\n" +
+          versionIntro + "\n" +
           "- 语言要求：" + language.promptRule + "\n" +
           "- 语气风格：" + style.label + " —— " + style.promptRule + "\n" +
           "- 回复态度/意图：" + intent.label + " —— " + intent.promptRule + "\n" +
           "- 简略版要求（brief）：" + briefRule + "\n" +
-          "- 全面版要求（comprehensive）：" + compRule + "\n\n" +
+          "- 全面版要求（comprehensive）：" + compRule + humorReqLine + "\n\n" +
           "输出规范（必须严格遵守）：\n" +
           schemaRule + "\n" +
           "2. 不要输出 Markdown 代码块（不要 ```json），不要输出任何解释、开场白或额外字段。\n" +
-          "3. brief 和 comprehensive 均须是可以直接复制/填入聊天框发送的自然纯文本：不要使用 Markdown 标题/加粗星号，不要带「我：」「回复：」「简略版：」等前缀。\n" +
+          "3. " + fieldsLabel + " 均须是可以直接复制/填入聊天框发送的自然纯文本：不要使用 Markdown 标题/加粗星号，不要带「我：」「回复：」「简略版：」「幽默版：」等前缀。\n" +
           "4. 全面版如需分段表达，请在 JSON 字符串中使用 \\n 换行，确保结构清晰易读。";
       }
 
@@ -1292,24 +1396,42 @@
         var langRule = language.id === "auto" ? POLISH_AUTO_LANGUAGE_RULE : language.promptRule;
         var briefRule = String((cfg && cfg.briefGuidance) || "").trim() || DEFAULT_BRIEF_GUIDANCE;
         var compRule = String((cfg && cfg.comprehensiveGuidance) || "").trim() || DEFAULT_COMPREHENSIVE_GUIDANCE;
+        var includeHumor = shouldIncludeHumor(cfg);
+        var humorRule = String((cfg && cfg.humorGuidance) || "").trim() || DEFAULT_HUMOR_GUIDANCE;
         var showZh = Boolean(cfg && cfg.showChinesePreview);
-        var schemaRule = showZh
-          ? '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - brief / comprehensive：按目标语言改写后的两版可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文供核对（若回复本身是中文，则填空字符串 ""）。'
-          : '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+
+        var introLine = includeHumor
+          ? "下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】、【全面版】和【幽默版】三版更好发出去的文稿："
+          : "下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】和【全面版】两版更好发出去的文稿：";
+        var humorReqLine = includeHumor
+          ? ("\n- 幽默版要求（humor）：在保留原意的前提下融入善意幽默与轻松氛围 —— " + humorRule)
+          : "";
+        var fieldsLabel = includeHumor ? "brief、comprehensive 和 humor" : "brief 和 comprehensive";
+
+        var schemaRule;
+        if (includeHumor && showZh) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "...", "humor": "...", "humor_zh": "..."}\n   - brief / comprehensive / humor：按目标语言改写后的三版可发送回复正文。\n   - brief_zh / comprehensive_zh / humor_zh：对应三版回复的准确中文译文供核对（若回复本身是中文，则填空字符串 ""）。';
+        } else if (includeHumor) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "...", "humor": "..."}';
+        } else if (showZh) {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "brief_zh": "...", "comprehensive": "...", "comprehensive_zh": "..."}\n   - brief / comprehensive：按目标语言改写后的两版可发送回复正文。\n   - brief_zh / comprehensive_zh：对应两版回复的准确中文译文供核对（若回复本身是中文，则填空字符串 ""）。';
+        } else {
+          schemaRule = '1. 只输出一个合法的 JSON 对象，格式固定为：\n{"brief": "...", "comprehensive": "..."}';
+        }
 
         return "你是一个支持中文、英文、匈牙利语（Magyar）三语的手机聊天回复润色与改写助手，适用于 WhatsApp、Viber、微信、短信（Messages）等聊天场景。\n" +
-          "下面是我在聊天输入框里自己写的一段草稿/大意，请帮我保留原本意思，改写并输出【简略版】和【全面版】两版更好发出去的文稿：\n" +
+          introLine + "\n" +
           "「" + cleanDraft + "」\n" +
           hintBlock + profileBlock + "\n" +
           "请遵守以下要求：\n" +
           "- 语言要求：" + langRule + "\n" +
           "- 语气风格：" + style.label + " —— " + style.promptRule + "\n" +
           "- 简略版要求（brief）：在保留核心意思的前提下更精炼自然 —— " + briefRule + "\n" +
-          "- 全面版要求（comprehensive）：在保留原意的基础上补充完整、润色得体 —— " + compRule + "\n\n" +
+          "- 全面版要求（comprehensive）：在保留原意的基础上补充完整、润色得体 —— " + compRule + humorReqLine + "\n\n" +
           "输出规范（必须严格遵守）：\n" +
           schemaRule + "\n" +
           "2. 不要输出 Markdown 代码块（不要 ```json），不要输出任何解释或额外字段。\n" +
-          "3. brief 和 comprehensive 均须是可直接发出的纯文本，不要 Markdown 加粗符号，不要带前缀标签。\n" +
+          "3. " + fieldsLabel + " 均须是可直接发出的纯文本，不要 Markdown 加粗符号，不要带前缀标签。\n" +
           "4. 全面版如需分段，请在 JSON 字符串中使用 \\n 换行。";
       }
 
@@ -1333,7 +1455,7 @@
         return "将下面这段聊天内容准确、自然地翻译成简体中文。只输出译文正文，不要解释、不要引号、不要前缀：\n\n" + String(text || "").trim();
       }
 
-      // ==================== 输出清洗与双版解析器 ====================
+      // ==================== 输出清洗与三版解析器 ====================
       var QUOTE_PAIRS = [
         ['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"]
       ];
@@ -1390,14 +1512,16 @@
         return "";
       }
 
-      var SINGLE_PREFIX_REGEX = /^[ \t]*(?:[*_#\s]*)(?:修改后|调整后|润色后|回复内容|回复|简略版|全面版|Reply|Refined|Draft)(?:[*_\s]*)[:：][ \t]*/i;
-      var SECTION_HEADER_REGEX = /^[ \t]*(?:[*_#>\-\s]*)(?:【|\[)?(简略版|简略回复|简略|Brief(?:\s+Version|\s+Reply)?|Short(?:\s+Version|\s+Reply)?|全面版|全面回复|完整版|详细版|全面|Comprehensive(?:\s+Version|\s+Reply)?|Detailed(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?)(?:】|\])?(?:[*_\s]*)[:：][ \t]*/img;
+      var SINGLE_PREFIX_REGEX = /^[ \t]*(?:[*_#\s]*)(?:修改后|调整后|润色后|回复内容|回复|简略版|全面版|幽默版|风趣版|Reply|Refined|Draft|Humor|Witty)(?:[*_\s]*)[:：][ \t]*/i;
+      var SECTION_HEADER_REGEX = /^[ \t]*(?:[*_#>\-\s]*)(?:【|\[)?(简略版|简略回复|简略|Brief(?:\s+Version|\s+Reply)?|Short(?:\s+Version|\s+Reply)?|全面版|全面回复|完整版|详细版|全面|Comprehensive(?:\s+Version|\s+Reply)?|Detailed(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?|幽默版|幽默回复|风趣版|风趣回复|幽默风趣版|幽默|Humor(?:ous)?(?:\s+Version|\s+Reply)?|Witty(?:\s+Version|\s+Reply)?|Funny(?:\s+Version|\s+Reply)?)(?:】|\])?(?:[*_\s]*)[:：][ \t]*/img;
 
       var DualReplyParser = {
         briefKeys: ["brief", "short", "concise", "简略版", "简略"],
         compKeys: ["comprehensive", "detailed", "full", "全面版", "全面"],
+        humorKeys: ["humor", "humorous", "witty", "funny", "playful", "幽默版", "幽默", "风趣版", "幽默风趣版"],
         briefZhKeys: ["brief_zh", "briefZh", "short_zh"],
         compZhKeys: ["comprehensive_zh", "comprehensiveZh", "detailed_zh", "full_zh"],
+        humorZhKeys: ["humor_zh", "humorZh", "humorous_zh", "witty_zh", "funny_zh"],
         incomingZhKeys: ["incoming_zh", "incomingZh", "source_zh"],
         refinedTextKeys: ["text", "reply", "draft", "content"],
         refinedZhKeys: ["zh", "text_zh", "translation", "zh_preview"],
@@ -1423,6 +1547,7 @@
           if (matches.length < 2) return null;
           var brief = "";
           var comp = "";
+          var humor = "";
           for (var i = 0; i < matches.length; i++) {
             var cur = matches[i];
             var nextStart = i + 1 < matches.length ? matches[i + 1].start : text.length;
@@ -1432,10 +1557,13 @@
             var isBrief = cur.label.indexOf("简") === 0 || cur.label.indexOf("brief") === 0 || cur.label.indexOf("short") === 0;
             var isComp = cur.label.indexOf("全") === 0 || cur.label.indexOf("完") === 0 || cur.label.indexOf("详") === 0 ||
               cur.label.indexOf("comprehensive") === 0 || cur.label.indexOf("detailed") === 0 || cur.label.indexOf("full") === 0;
+            var isHumor = cur.label.indexOf("幽") === 0 || cur.label.indexOf("风") === 0 ||
+              cur.label.indexOf("humor") === 0 || cur.label.indexOf("witty") === 0 || cur.label.indexOf("funny") === 0;
             if (isBrief && !brief) brief = body;
             else if (isComp && !comp) comp = body;
+            else if (isHumor && !humor) humor = body;
           }
-          if (brief && comp) return { brief: brief, comprehensive: comp, briefZh: "", comprehensiveZh: "", incomingZh: "" };
+          if (brief && comp) return { brief: brief, comprehensive: comp, humor: humor, briefZh: "", comprehensiveZh: "", humorZh: "", incomingZh: "" };
           return null;
         },
 
@@ -1449,14 +1577,19 @@
             var brief = briefRaw ? cleanBody(briefRaw) : "";
             var comp = compRaw ? cleanBody(compRaw) : "";
             if (brief && comp) {
+              var humorRaw = firstNonEmpty(obj, this.humorKeys);
+              var humor = humorRaw ? cleanBody(humorRaw) : "";
               var bzh = cleanBody(firstNonEmpty(obj, this.briefZhKeys));
               var czh = cleanBody(firstNonEmpty(obj, this.compZhKeys));
+              var hzh = cleanBody(firstNonEmpty(obj, this.humorZhKeys));
               var izh = cleanBody(firstNonEmpty(obj, this.incomingZhKeys));
               return {
                 brief: brief,
                 comprehensive: comp,
+                humor: humor,
                 briefZh: bzh === brief ? "" : bzh,
                 comprehensiveZh: czh === comp ? "" : czh,
+                humorZh: hzh === humor ? "" : hzh,
                 incomingZh: izh
               };
             }
@@ -1484,7 +1617,9 @@
 
       var BRIEF_MARKER_REGEX = /^[ \t]*(?:={2,4}\s*(?:BRIEF|简略版?)\s*={2,4}|【\s*简略版?\s*】|(?:\*\*|__)?(?:简略版|Brief(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?/mi;
       var FULL_MARKER_REGEX = /^[ \t]*(?:={2,4}\s*(?:FULL|COMPREHENSIVE|全面版?)\s*={2,4}|【\s*全面版?\s*】|(?:\*\*|__)?(?:全面版|Comprehensive(?:\s+Version|\s+Reply)?|Full(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?/mi;
+      var HUMOR_MARKER_REGEX = /^[ \t]*(?:={2,4}\s*(?:HUMOR|HUMOROUS|WITTY|FUNNY|幽默版?|风趣版?|幽默风趣版?)\s*={2,4}|【\s*(?:幽默版?|风趣版?|幽默风趣版?)\s*】|(?:\*\*|__)?(?:幽默版|风趣版|幽默风趣版|Humor(?:ous)?(?:\s+Version|\s+Reply)?|Witty(?:\s+Version|\s+Reply)?|Funny(?:\s+Version|\s+Reply)?)(?:\*\*|__)?\s*[:：])[ \t]*\n?/mi;
       var FULL_MARKER_PREFIXES = ["===FULL===", "=== FULL ===", "===COMPREHENSIVE===", "【全面版】", "全面版：", "全面版:"];
+      var HUMOR_MARKER_PREFIXES = ["===HUMOR===", "=== HUMOR ===", "===HUMOROUS===", "===WITTY===", "【幽默版】", "幽默版：", "幽默版:", "【风趣版】", "风趣版：", "风趣版:"];
       var BRIEF_MARKER_PREFIXES = ["===BRIEF===", "=== BRIEF ==="];
 
       function trimTrailingPartialMarker(text, markers) {
@@ -1515,38 +1650,72 @@
 
           var fullMatch = FULL_MARKER_REGEX.exec(text);
           var briefMatch = BRIEF_MARKER_REGEX.exec(text);
+          var humorMatch = HUMOR_MARKER_REGEX.exec(text);
+
+          if (fullMatch && humorMatch && fullMatch.index < humorMatch.index && (!briefMatch || briefMatch.index < fullMatch.index)) {
+            var briefStart3 = briefMatch ? (briefMatch.index + briefMatch[0].length) : 0;
+            var rawBrief3 = text.slice(briefStart3, fullMatch.index);
+            var rawComp3 = text.slice(fullMatch.index + fullMatch[0].length, humorMatch.index);
+            var rawHumor3 = text.slice(humorMatch.index + humorMatch[0].length);
+            return {
+              brief: cleanStreamChunk(rawBrief3, true),
+              comprehensive: cleanStreamChunk(rawComp3, true),
+              humor: cleanStreamChunk(rawHumor3, finished),
+              briefDone: true,
+              comprehensiveDone: true,
+              humorDone: finished
+            };
+          }
 
           if (fullMatch && (!briefMatch || briefMatch.index < fullMatch.index)) {
             var briefStart = briefMatch ? (briefMatch.index + briefMatch[0].length) : 0;
             var rawBrief = text.slice(briefStart, fullMatch.index);
             var rawComp = text.slice(fullMatch.index + fullMatch[0].length);
+            if (!finished) rawComp = trimTrailingPartialMarker(rawComp, HUMOR_MARKER_PREFIXES);
             return {
               brief: cleanStreamChunk(rawBrief, true),
               comprehensive: cleanStreamChunk(rawComp, finished),
+              humor: "",
               briefDone: true,
-              comprehensiveDone: finished
+              comprehensiveDone: finished,
+              humorDone: finished
             };
           }
 
+          if (!fullMatch && humorMatch && (!briefMatch || briefMatch.index < humorMatch.index)) {
+            var briefStartH = briefMatch ? (briefMatch.index + briefMatch[0].length) : 0;
+            var rawBriefH = text.slice(briefStartH, humorMatch.index);
+            var rawHumorH = text.slice(humorMatch.index + humorMatch[0].length);
+            return {
+              brief: cleanStreamChunk(rawBriefH, true),
+              comprehensive: "",
+              humor: cleanStreamChunk(rawHumorH, finished),
+              briefDone: true,
+              comprehensiveDone: true,
+              humorDone: finished
+            };
+          }
+
+          var nextPrefixes = FULL_MARKER_PREFIXES.concat(HUMOR_MARKER_PREFIXES);
           if (briefMatch) {
             var rb = text.slice(briefMatch.index + briefMatch[0].length);
-            if (!finished) rb = trimTrailingPartialMarker(rb, FULL_MARKER_PREFIXES);
+            if (!finished) rb = trimTrailingPartialMarker(rb, nextPrefixes);
             var briefText = cleanStreamChunk(rb, finished);
             if (finished) {
               try {
                 var jf = DualReplyParser.parseDualDraft(text);
-                return { brief: jf.brief, comprehensive: jf.comprehensive, briefDone: true, comprehensiveDone: true };
+                return { brief: jf.brief, comprehensive: jf.comprehensive, humor: jf.humor || "", briefDone: true, comprehensiveDone: true, humorDone: true };
               } catch (_) {}
             }
-            return { brief: briefText, comprehensive: "", briefDone: finished, comprehensiveDone: finished };
+            return { brief: briefText, comprehensive: "", humor: "", briefDone: finished, comprehensiveDone: finished, humorDone: finished };
           }
 
           if (finished) {
             try {
               var fb = DualReplyParser.parseDualDraft(text);
-              return { brief: fb.brief, comprehensive: fb.comprehensive, briefDone: true, comprehensiveDone: true };
+              return { brief: fb.brief, comprehensive: fb.comprehensive, humor: fb.humor || "", briefDone: true, comprehensiveDone: true, humorDone: true };
             } catch (_) {}
-            return { brief: cleanStreamChunk(text, true), comprehensive: "", briefDone: true, comprehensiveDone: true };
+            return { brief: cleanStreamChunk(text, true), comprehensive: "", humor: "", briefDone: true, comprehensiveDone: true, humorDone: true };
           }
 
           var trimmedStart = text.trimStart();
@@ -1555,11 +1724,11 @@
             return m.toUpperCase().indexOf(upperStart) === 0;
           }) || trimmedStart.charAt(0) === "{";
           if (pendingMarker) {
-            return { brief: "", comprehensive: "", briefDone: false, comprehensiveDone: false };
+            return { brief: "", comprehensive: "", humor: "", briefDone: false, comprehensiveDone: false, humorDone: false };
           }
 
-          var guarded = trimTrailingPartialMarker(text, FULL_MARKER_PREFIXES);
-          return { brief: cleanStreamChunk(guarded, false), comprehensive: "", briefDone: false, comprehensiveDone: false };
+          var guarded = trimTrailingPartialMarker(text, nextPrefixes);
+          return { brief: cleanStreamChunk(guarded, false), comprehensive: "", humor: "", briefDone: false, comprehensiveDone: false, humorDone: false };
         }
       };
 
@@ -1572,6 +1741,8 @@
           LANGUAGES: LANGUAGES,
           REFINE_ACTIONS: REFINE_ACTIONS,
           DEFAULT_CONFIG: DEFAULT_CONFIG,
+          DEFAULT_HUMOR_GUIDANCE: DEFAULT_HUMOR_GUIDANCE,
+          STREAM_HUMOR_MARKER: STREAM_HUMOR_MARKER,
           chatURL: chatURL,
           resolveExtraParams: resolveExtraParams,
           extractStreamDelta: extractStreamDelta,
@@ -1614,12 +1785,15 @@
         intent: "auto",
         brief: "",
         comprehensive: "",
+        humor: "",
         briefZh: "",
         fullZh: "",
+        humorZh: "",
         incomingZh: "",
         lastSourceIncoming: "",
         briefEditing: false,
         fullEditing: false,
+        humorEditing: false,
         hasGeneratedOnce: false,
         generating: false,
         abortCtrl: null,
@@ -1649,28 +1823,61 @@
         return (lbl && lbl !== "已关闭") ? (" (" + lbl + ")") : "";
       }
 
+      function getCardSpec(which) {
+        if (which === "brief") {
+          return {
+            bodyId: "brief-body", editorId: "brief-editor", editBtnId: "btn-brief-edit",
+            zhBoxId: "brief-zh-box", statusId: "brief-status", copyBtnId: "btn-brief-copy",
+            copyOnlyBtnId: "btn-brief-copy-only", refineRowId: "brief-refine-row",
+            textKey: "brief", zhKey: "briefZh", editingKey: "briefEditing"
+          };
+        }
+        if (which === "humor") {
+          return {
+            bodyId: "humor-body", editorId: "humor-editor", editBtnId: "btn-humor-edit",
+            zhBoxId: "humor-zh-box", statusId: "humor-status", copyBtnId: "btn-humor-copy",
+            copyOnlyBtnId: "btn-humor-copy-only", refineRowId: "humor-refine-row",
+            textKey: "humor", zhKey: "humorZh", editingKey: "humorEditing"
+          };
+        }
+        return {
+          bodyId: "full-body", editorId: "full-editor", editBtnId: "btn-full-edit",
+          zhBoxId: "full-zh-box", statusId: "full-status", copyBtnId: "btn-full-copy",
+          copyOnlyBtnId: "btn-full-copy-only", refineRowId: "full-refine-row",
+          textKey: "comprehensive", zhKey: "fullZh", editingKey: "fullEditing"
+        };
+      }
+
       function updateActionButtonsUI() {
         var g = appState.config;
         var direct = LOCAL_MODE && g.directInsertMode;
         var bBtn = $("btn-brief-copy");
         var fBtn = $("btn-full-copy");
+        var hBtn = $("btn-humor-copy");
         var bOnly = $("btn-brief-copy-only");
         var fOnly = $("btn-full-copy-only");
+        var hOnly = $("btn-humor-copy-only");
         var bSuf = shortcutSuffix(g.shortcutBrief);
         var fSuf = shortcutSuffix(g.shortcutFull);
+        var hSuf = shortcutSuffix(g.shortcutHumor);
         var grabSuf = shortcutSuffix(g.shortcutGrabDraft);
         $("btn-grab-draft").textContent = "📥 抓输入框草稿" + grabSuf;
 
         if (direct) {
-          bBtn.textContent = (appState.draftGrabbed ? "⚡ 替换草稿填入" : "⚡ 填入聊天框") + bSuf;
-          fBtn.textContent = (appState.draftGrabbed ? "⚡ 替换草稿填入" : "⚡ 填入聊天框") + fSuf;
+          var prefix = appState.draftGrabbed ? "⚡ 替换草稿填入" : "⚡ 填入聊天框";
+          bBtn.textContent = prefix + bSuf;
+          fBtn.textContent = prefix + fSuf;
+          hBtn.textContent = prefix + hSuf;
           bOnly.classList.remove("hidden");
           fOnly.classList.remove("hidden");
+          hOnly.classList.remove("hidden");
         } else {
           bBtn.textContent = "复制正文" + bSuf;
           fBtn.textContent = "复制正文" + fSuf;
+          hBtn.textContent = "复制正文" + hSuf;
           bOnly.classList.add("hidden");
           fOnly.classList.add("hidden");
+          hOnly.classList.add("hidden");
         }
       }
 
@@ -1688,8 +1895,15 @@
           : "纯单文件 HTML · 零拦截";
         $("mode-badge").className = LOCAL_MODE ? "mode-badge" : "mode-badge html-only";
 
+        if (!g.enableHumorReply) {
+          $("humor-card").classList.add("hidden");
+        }
+        setGeneratingUI(appState.generating);
+
         var bLbl = formatHotkeyLabel(g.shortcutBrief);
         var fLbl = formatHotkeyLabel(g.shortcutFull);
+        var hLbl = formatHotkeyLabel(g.shortcutHumor);
+        var copyKeysLabel = g.enableHumorReply ? (bLbl + " / " + fLbl + " / " + hLbl) : (bLbl + " / " + fLbl);
         var grabLbl = formatHotkeyLabel(g.shortcutGrabDraft);
 
         if (LOCAL_MODE) {
@@ -1709,11 +1923,11 @@
           if (g.directInsertMode) {
             pill.textContent = "类输入法一键直填";
             pill.className = "mode-badge";
-            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 锁定呼出 · <strong>" + grabLbl + "</strong> 抓草稿 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 填入（永不自动发送）";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 锁定呼出 · <strong>" + grabLbl + "</strong> 抓草稿 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + copyKeysLabel + "</strong> 填入（永不自动发送）";
           } else {
             pill.textContent = "安全复制模式";
             pill.className = "mode-badge html-only";
-            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 呼出 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 复制正文 · <strong>Esc</strong> 停止";
+            $("shortcut-hint").innerHTML = "快捷键：<strong>" + hkText + "</strong> 呼出 · <strong>Ctrl+Enter</strong> 生成 · <strong>" + copyKeysLabel + "</strong> 复制正文 · <strong>Esc</strong> 停止";
           }
 
           $("autostart-row").classList.toggle("hidden", !appState.installed);
@@ -1721,7 +1935,7 @@
             ? "配置文件保存在 %APPDATA%\\DualReply\\dualreply-config.json（支持控制面板标准卸载）"
             : "配置文件保存在 .exe 同目录 dualreply-config.json，不写注册表";
         } else {
-          $("shortcut-hint").innerHTML = "快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>" + bLbl + " / " + fLbl + "</strong> 复制正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送";
+          $("shortcut-hint").innerHTML = "快捷键：<strong>Ctrl+Enter</strong> 生成 · <strong>" + copyKeysLabel + "</strong> 复制正文 · <strong>Esc</strong> 停止或关闭设置 · 永不自动发送";
         }
         updateActionButtonsUI();
       }
@@ -1927,7 +2141,7 @@
         });
       }
 
-      function renderResultCards(brief, full, briefZh, fullZh, briefStatus, fullStatus) {
+      function renderResultCards(brief, full, humor, briefZh, fullZh, humorZh, briefStatus, fullStatus, humorStatus, showHumor) {
         $("results-container").classList.remove("hidden");
         $("result-meta").classList.remove("hidden");
         $("brief-body").textContent = brief || " ";
@@ -1956,12 +2170,30 @@
         } else {
           fzhEl.classList.add("hidden");
         }
+
+        var hCard = $("humor-card");
+        hCard.classList.toggle("hidden", !showHumor);
+        if (showHumor) {
+          $("humor-body").textContent = humor || "（紧随全面版流式补齐中…）";
+          $("humor-status").textContent = humorStatus || "";
+          if (appState.humorEditing) {
+            $("humor-editor").value = humor;
+          }
+          var hzhEl = $("humor-zh-box");
+          if (humorZh) {
+            hzhEl.textContent = "参考中文：" + humorZh;
+            hzhEl.classList.remove("hidden");
+          } else {
+            hzhEl.classList.add("hidden");
+          }
+        }
       }
 
       function setGeneratingUI(busy) {
         appState.generating = busy;
         $("status-dot").classList.toggle("busy", busy);
-        $("btn-generate").textContent = busy ? "⏹ 停止生成" : "✨ 生成双版 (Ctrl+Enter)";
+        var label = appState.config.enableHumorReply ? "✨ 生成 3 版 (Ctrl+Enter)" : "✨ 生成双版 (Ctrl+Enter)";
+        $("btn-generate").textContent = busy ? "⏹ 停止生成" : label;
       }
 
       async function generateDualReplyFlow() {
@@ -2001,6 +2233,7 @@
         var langObj = LANGUAGES[appState.lang] || LANGUAGES.auto;
         var styleObj = STYLES[appState.style] || STYLES.natural;
         var intentObj = INTENTS[appState.intent] || INTENTS.auto;
+        var wantHumor = Boolean(appState.config.enableHumorReply);
 
         try {
           if (!appState.config.showChinesePreview) {
@@ -2008,45 +2241,89 @@
               ? buildStreamDualReplyPrompt(incoming, hint, styleObj, intentObj, langObj, appState.config)
               : buildStreamPolishPrompt(hint, styleObj, langObj, appState.config, null);
 
-            renderResultCards("", "", "", "", "连接模型中…", "等待输出…");
-            var finalRaw = await callModelStream(prompt, 750, ctrl.signal, function (acc) {
+            renderResultCards("", "", "", "", "", "", "连接模型中…", "等待输出…", "等待输出…", wantHumor);
+            var streamBudget = wantHumor ? 1100 : 750;
+            var finalRaw = await callModelStream(prompt, streamBudget, ctrl.signal, function (acc) {
               var snap = StreamDraftParser.parse(acc, false);
               appState.brief = snap.brief;
               appState.comprehensive = snap.comprehensive;
+              appState.humor = wantHumor ? (snap.humor || "") : "";
               $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(1) + "s 流式输出中";
               renderResultCards(
                 snap.brief,
                 snap.comprehensive,
+                appState.humor,
+                "",
                 "",
                 "",
                 snap.briefDone ? "已就绪，可直接复制" : "流式吐字中…",
-                snap.briefDone ? "补齐中…" : "排队中…"
+                snap.comprehensiveDone ? "已就绪，可直接复制" : (snap.briefDone ? "补齐中…" : "排队中…"),
+                snap.comprehensiveDone ? (snap.humor ? "流式吐字中…" : "补齐中…") : "排队中…",
+                wantHumor
               );
             });
             var finalSnap = StreamDraftParser.parse(finalRaw, true);
             appState.brief = finalSnap.brief;
             appState.comprehensive = finalSnap.comprehensive;
+            appState.humor = wantHumor ? (finalSnap.humor || "") : "";
             appState.briefZh = "";
             appState.fullZh = "";
+            appState.humorZh = "";
             $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(2) + "s 完成（纯净正文）";
-            renderResultCards(finalSnap.brief, finalSnap.comprehensive, "", "", "快速直达", "结构完整");
+            renderResultCards(
+              finalSnap.brief,
+              finalSnap.comprehensive,
+              appState.humor,
+              "",
+              "",
+              "",
+              "快速直达",
+              "结构完整",
+              appState.humor ? "轻松风趣" : "未返回，可重试",
+              wantHumor
+            );
           } else {
             var jsonPrompt = incoming
               ? buildDualReplyPrompt(incoming, hint, styleObj, intentObj, langObj, appState.config)
               : buildPolishDraftPrompt(hint, styleObj, langObj, appState.config, null);
-            renderResultCards("正在生成双版与中文对照…", "请稍候…", "", "", "请求中", "请求中");
-            var rawJson = await callModelJSON(jsonPrompt, 1500, ctrl.signal);
+            renderResultCards(
+              wantHumor ? "正在生成三版与中文对照…" : "正在生成双版与中文对照…",
+              "请稍候…",
+              "请稍候…",
+              "",
+              "",
+              "",
+              "请求中",
+              "请求中",
+              "请求中",
+              wantHumor
+            );
+            var jsonBudget = wantHumor ? 2100 : 1500;
+            var rawJson = await callModelJSON(jsonPrompt, jsonBudget, ctrl.signal);
             var parsed = DualReplyParser.parseDualDraft(rawJson);
             appState.brief = parsed.brief;
             appState.comprehensive = parsed.comprehensive;
+            appState.humor = wantHumor ? (parsed.humor || "") : "";
             appState.briefZh = parsed.briefZh;
             appState.fullZh = parsed.comprehensiveZh;
+            appState.humorZh = wantHumor ? (parsed.humorZh || "") : "";
             if (parsed.incomingZh) {
               $("incoming-zh-box").textContent = "对方大意：" + parsed.incomingZh;
               $("incoming-zh-box").classList.remove("hidden");
             }
             $("meta-elapsed").textContent = ((Date.now() - startMs) / 1000).toFixed(2) + "s 完成（含中文对照）";
-            renderResultCards(parsed.brief, parsed.comprehensive, parsed.briefZh, parsed.comprehensiveZh, "快速直达", "结构完整");
+            renderResultCards(
+              parsed.brief,
+              parsed.comprehensive,
+              appState.humor,
+              parsed.briefZh,
+              parsed.comprehensiveZh,
+              appState.humorZh,
+              "快速直达",
+              "结构完整",
+              appState.humor ? "轻松风趣" : "未返回，可重试",
+              wantHumor
+            );
           }
         } catch (err) {
           if (err && err.name === "AbortError") {
@@ -2061,9 +2338,10 @@
       }
 
       async function copyReplyCard(which) {
-        var editorEl = $(which === "brief" ? "brief-editor" : "full-editor");
-        var isEditing = which === "brief" ? appState.briefEditing : appState.fullEditing;
-        var text = (isEditing ? editorEl.value : (which === "brief" ? appState.brief : appState.comprehensive)).trim();
+        var spec = getCardSpec(which);
+        var editorEl = $(spec.editorId);
+        var isEditing = Boolean(appState[spec.editingKey]);
+        var text = (isEditing ? editorEl.value : appState[spec.textKey]).trim();
         if (!text) return;
 
         appState.lastCopiedByUs = text;
@@ -2091,7 +2369,7 @@
           document.body.removeChild(ta);
         }
 
-        var btn = $(which === "brief" ? "btn-brief-copy" : "btn-full-copy");
+        var btn = $(spec.copyBtnId);
         btn.textContent = ok ? "已复制纯净正文 ✓（去聊天框 Ctrl+V）" : "请全选正文按 Ctrl+C 复制";
         btn.className = "success copy-main";
         setTimeout(function () {
@@ -2104,13 +2382,14 @@
         if (!LOCAL_MODE || !appState.config.directInsertMode) {
           return copyReplyCard(which);
         }
-        var editorEl = $(which === "brief" ? "brief-editor" : "full-editor");
-        var isEditing = which === "brief" ? appState.briefEditing : appState.fullEditing;
-        var text = (isEditing ? editorEl.value : (which === "brief" ? appState.brief : appState.comprehensive)).trim();
+        var spec = getCardSpec(which);
+        var editorEl = $(spec.editorId);
+        var isEditing = Boolean(appState[spec.editingKey]);
+        var text = (isEditing ? editorEl.value : appState[spec.textKey]).trim();
         if (!text) return;
 
         appState.lastCopiedByUs = text;
-        var btn = $(which === "brief" ? "btn-brief-copy" : "btn-full-copy");
+        var btn = $(spec.copyBtnId);
         btn.textContent = "正在填入聊天框…";
         try {
           var res = await localApi("/api/insert", "POST", {
@@ -2163,19 +2442,20 @@
           showBanner("抓取草稿失败：" + (err.message || err), "warn");
         } finally {
           btn.disabled = false;
-          btn.textContent = "📥 抓输入框草稿 (Alt+G)";
+          updateActionButtonsUI();
         }
       }
 
       function toggleEditCard(which) {
-        var bodyEl = $(which === "brief" ? "brief-body" : "full-body");
-        var edEl = $(which === "brief" ? "brief-editor" : "full-editor");
-        var btnEl = $(which === "brief" ? "btn-brief-edit" : "btn-full-edit");
-        var editing = which === "brief" ? !appState.briefEditing : !appState.fullEditing;
-        if (which === "brief") appState.briefEditing = editing; else appState.fullEditing = editing;
+        var spec = getCardSpec(which);
+        var bodyEl = $(spec.bodyId);
+        var edEl = $(spec.editorId);
+        var btnEl = $(spec.editBtnId);
+        var editing = !appState[spec.editingKey];
+        appState[spec.editingKey] = editing;
 
         if (editing) {
-          edEl.value = which === "brief" ? appState.brief : appState.comprehensive;
+          edEl.value = appState[spec.textKey];
           bodyEl.classList.add("hidden");
           edEl.classList.remove("hidden");
           edEl.focus();
@@ -2183,7 +2463,7 @@
         } else {
           var val = edEl.value.trim();
           if (val) {
-            if (which === "brief") appState.brief = val; else appState.comprehensive = val;
+            appState[spec.textKey] = val;
             bodyEl.textContent = val;
           }
           edEl.classList.add("hidden");
@@ -2193,9 +2473,10 @@
       }
 
       async function translateCardZh(which) {
-        var text = (which === "brief" ? appState.brief : appState.comprehensive).trim();
+        var spec = getCardSpec(which);
+        var text = String(appState[spec.textKey] || "").trim();
         if (!text) return;
-        var box = $(which === "brief" ? "brief-zh-box" : "full-zh-box");
+        var box = $(spec.zhBoxId);
         if (!box.classList.contains("hidden")) {
           box.classList.add("hidden");
           return;
@@ -2218,28 +2499,22 @@
       }
 
       async function refineCard(which, action) {
-        var cur = (which === "brief" ? appState.brief : appState.comprehensive).trim();
+        var spec = getCardSpec(which);
+        var cur = String(appState[spec.textKey] || "").trim();
         if (!cur) return;
-        var statusEl = $(which === "brief" ? "brief-status" : "full-status");
+        var statusEl = $(spec.statusId);
         statusEl.textContent = "微调「" + action.label + "」中…";
         try {
           var prompt = buildRefinePrompt(appState.lastSourceIncoming || $("incoming-input").value, cur, action, appState.config);
           var raw = await callModelJSON(prompt, 600);
           var refined = DualReplyParser.parseRefinedDraft(raw);
-          if (which === "brief") {
-            appState.brief = refined.text;
-            appState.briefZh = refined.zhPreview;
-            $("brief-body").textContent = refined.text;
-            if (appState.briefEditing) $("brief-editor").value = refined.text;
-          } else {
-            appState.comprehensive = refined.text;
-            appState.fullZh = refined.zhPreview;
-            $("full-body").textContent = refined.text;
-            if (appState.fullEditing) $("full-editor").value = refined.text;
-          }
+          appState[spec.textKey] = refined.text;
+          appState[spec.zhKey] = refined.zhPreview;
+          $(spec.bodyId).textContent = refined.text;
+          if (appState[spec.editingKey]) $(spec.editorId).value = refined.text;
           statusEl.textContent = "已按「" + action.label + "」更新";
           if (refined.zhPreview) {
-            var zhBox = $(which === "brief" ? "brief-zh-box" : "full-zh-box");
+            var zhBox = $(spec.zhBoxId);
             zhBox.textContent = "参考中文：" + refined.zhPreview;
             zhBox.classList.remove("hidden");
           }
@@ -2250,8 +2525,8 @@
       }
 
       function renderRefineRows() {
-        ["brief", "full"].forEach(function (which) {
-          var row = $(which + "-refine-row");
+        ["brief", "full", "humor"].forEach(function (which) {
+          var row = $(getCardSpec(which).refineRowId);
           row.innerHTML = "";
           REFINE_ACTIONS.forEach(function (act) {
             var b = document.createElement("button");
@@ -2312,13 +2587,16 @@
         $("cfg-extra").value = c.genExtraJSON;
         $("cfg-fastmode").checked = c.fastMode;
         $("cfg-showzh").checked = c.showChinesePreview;
+        $("cfg-enable-humor").checked = Boolean(c.enableHumorReply);
         $("cfg-profile").value = c.userProfile;
         $("cfg-brief-rule").value = c.briefGuidance;
         $("cfg-full-rule").value = c.comprehensiveGuidance;
+        $("cfg-humor-rule").value = c.humorGuidance;
         setRecorderInput("cfg-hotkey-record", appState.activeHotkey || c.hotkey);
         setRecorderInput("cfg-sc-grab", c.shortcutGrabDraft);
         setRecorderInput("cfg-sc-brief", c.shortcutBrief);
         setRecorderInput("cfg-sc-full", c.shortcutFull);
+        setRecorderInput("cfg-sc-humor", c.shortcutHumor);
         $("cfg-proxy").value = c.httpProxy;
         $("cfg-direct-insert").checked = Boolean(c.directInsertMode);
         $("cfg-hide-after-insert").checked = Boolean(c.hideAfterInsert);
@@ -2339,13 +2617,16 @@
           defaultLanguage: appState.lang,
           fastMode: $("cfg-fastmode").checked,
           showChinesePreview: $("cfg-showzh").checked,
+          enableHumorReply: $("cfg-enable-humor").checked,
           userProfile: $("cfg-profile").value,
           briefGuidance: $("cfg-brief-rule").value,
           comprehensiveGuidance: $("cfg-full-rule").value,
+          humorGuidance: $("cfg-humor-rule").value,
           hotkey: $("cfg-hotkey-record").getAttribute("data-spec") || appState.activeHotkey || appState.config.hotkey,
           shortcutGrabDraft: $("cfg-sc-grab").getAttribute("data-spec") || "alt+g",
           shortcutBrief: $("cfg-sc-brief").getAttribute("data-spec") || "alt+1",
           shortcutFull: $("cfg-sc-full").getAttribute("data-spec") || "alt+2",
+          shortcutHumor: $("cfg-sc-humor").getAttribute("data-spec") || "alt+3",
           httpProxy: $("cfg-proxy").value,
           alwaysOnTop: $("cfg-topmost").checked,
           autoWatchClipboard: $("cfg-watch-clip").checked,
@@ -2611,18 +2892,25 @@
 
       $("btn-brief-copy").addEventListener("click", function () { insertOrCopyCard("brief"); });
       $("btn-full-copy").addEventListener("click", function () { insertOrCopyCard("full"); });
+      $("btn-humor-copy").addEventListener("click", function () { insertOrCopyCard("humor"); });
       $("btn-brief-copy-only").addEventListener("click", function () { copyReplyCard("brief"); });
       $("btn-full-copy-only").addEventListener("click", function () { copyReplyCard("full"); });
+      $("btn-humor-copy-only").addEventListener("click", function () { copyReplyCard("humor"); });
       $("btn-brief-edit").addEventListener("click", function () { toggleEditCard("brief"); });
       $("btn-full-edit").addEventListener("click", function () { toggleEditCard("full"); });
+      $("btn-humor-edit").addEventListener("click", function () { toggleEditCard("humor"); });
       $("btn-brief-zh").addEventListener("click", function () { translateCardZh("brief"); });
       $("btn-full-zh").addEventListener("click", function () { translateCardZh("full"); });
+      $("btn-humor-zh").addEventListener("click", function () { translateCardZh("humor"); });
 
       $("btn-brief-refine").addEventListener("click", function () {
         $("brief-refine-row").classList.toggle("hidden");
       });
       $("btn-full-refine").addEventListener("click", function () {
         $("full-refine-row").classList.toggle("hidden");
+      });
+      $("btn-humor-refine").addEventListener("click", function () {
+        $("humor-refine-row").classList.toggle("hidden");
       });
 
       $("btn-toggle-key").addEventListener("click", function () {
@@ -2807,13 +3095,15 @@
       bindLocalShortcutRecorder("cfg-sc-grab", "btn-sc-grab-clear");
       bindLocalShortcutRecorder("cfg-sc-brief", "btn-sc-brief-clear");
       bindLocalShortcutRecorder("cfg-sc-full", "btn-sc-full-clear");
+      bindLocalShortcutRecorder("cfg-sc-humor", "btn-sc-humor-clear");
 
       $("btn-sc-reset").addEventListener("click", function () {
         setRecorderInput("cfg-sc-grab", "alt+g");
         setRecorderInput("cfg-sc-brief", "alt+1");
         setRecorderInput("cfg-sc-full", "alt+2");
+        setRecorderInput("cfg-sc-humor", "alt+3");
         $("sc-status-msg").className = "chips-label";
-        $("sc-status-msg").textContent = "已重置为默认 Alt+G / Alt+1 / Alt+2，请点「💾 保存设置」";
+        $("sc-status-msg").textContent = "已重置为默认 Alt+G / Alt+1 / Alt+2 / Alt+3，请点「💾 保存设置」";
       });
 
       $("btn-quit-app").addEventListener("click", async function () {
@@ -2837,6 +3127,11 @@
         } else if (matchHotkeyEvent(ev, appState.config.shortcutFull)) {
           ev.preventDefault();
           insertOrCopyCard("full");
+        } else if (appState.config.enableHumorReply && matchHotkeyEvent(ev, appState.config.shortcutHumor)) {
+          if (appState.humor || (appState.humorEditing && $("humor-editor").value.trim())) {
+            ev.preventDefault();
+            insertOrCopyCard("humor");
+          }
         } else if (LOCAL_MODE && matchHotkeyEvent(ev, appState.config.shortcutGrabDraft)) {
           ev.preventDefault();
           grabDraftFromChat();

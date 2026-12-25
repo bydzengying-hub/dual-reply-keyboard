@@ -249,33 +249,42 @@ test("normalizeConfig keeps compatibility with Android JevConfig JSON and Window
     defaultLanguage: "hu",
     fastMode: false,
     showChinesePreview: true,
+    enableHumorReply: false,
+    humorGuidance: "带点温和自嘲",
     directInsertMode: true,
     hideAfterInsert: true,
     hotkey: "Ctrl + Alt + Spacebar",
     shortcutGrabDraft: "ctrl+shift+g",
     shortcutBrief: "F7",
-    shortcutFull: "none"
+    shortcutFull: "none",
+    shortcutHumor: "F8"
   });
   assert.equal(c.genKind, "anthropic");
   assert.equal(c.defaultStyle, "warm");
   assert.equal(c.defaultLanguage, "hu");
   assert.equal(c.fastMode, false);
   assert.equal(c.showChinesePreview, true);
+  assert.equal(c.enableHumorReply, false);
+  assert.equal(c.humorGuidance, "带点温和自嘲");
   assert.equal(c.directInsertMode, true);
   assert.equal(c.hideAfterInsert, true);
   assert.equal(c.hotkey, "ctrl+alt+space");
   assert.equal(c.shortcutGrabDraft, "ctrl+shift+g");
   assert.equal(c.shortcutBrief, "f7");
   assert.equal(c.shortcutFull, "none");
+  assert.equal(c.shortcutHumor, "f8");
   assert.equal(c.alwaysOnTop, true);
 
   const def = core.normalizeConfig({});
   assert.equal(def.directInsertMode, false);
   assert.equal(def.hideAfterInsert, false);
+  assert.equal(def.enableHumorReply, true);
+  assert.equal(def.humorGuidance, core.DEFAULT_HUMOR_GUIDANCE);
   assert.equal(def.hotkey, "alt+q");
   assert.equal(def.shortcutGrabDraft, "alt+g");
   assert.equal(def.shortcutBrief, "alt+1");
   assert.equal(def.shortcutFull, "alt+2");
+  assert.equal(def.shortcutHumor, "alt+3");
 });
 
 test("hotkey normalization, formatting, event recording, and matching work accurately", () => {
@@ -297,4 +306,79 @@ test("hotkey normalization, formatting, event recording, and matching work accur
   assert.equal(core.matchHotkeyEvent({ code: "Digit1", key: "1", altKey: true }, "alt+1"), true);
   assert.equal(core.matchHotkeyEvent({ code: "Digit2", key: "2", altKey: true }, "alt+1"), false);
   assert.equal(core.matchHotkeyEvent({ code: "F9", key: "F9" }, "none"), false);
+});
+
+test("humorous 3-section streaming, partial marker guard, parsing, prompts, and refine action work", () => {
+  // 1) Partial ===HUMOR=== / 【幽默 marker guard
+  const p1 = core.StreamDraftParser.parse("===BRIEF===\n好的！\n===FULL===\n明天下午三点见。\n===HU", false);
+  assert.equal(p1.brief, "好的！");
+  assert.equal(p1.comprehensive, "明天下午三点见。");
+  assert.equal(p1.humor, "");
+  assert.equal(p1.briefDone, true);
+  assert.equal(p1.comprehensiveDone, false);
+  assert.equal(p1.humorDone, false);
+
+  const p2 = core.StreamDraftParser.parse("===BRIEF===\n好的！\n===FULL===\n明天下午三点见。\n【幽默", false);
+  assert.equal(p2.comprehensive, "明天下午三点见。");
+  assert.equal(p2.humor, "");
+
+  // 2) Incremental humor streaming & finish
+  const sMid = core.StreamDraftParser.parse(
+    "===BRIEF===\n好的！\n===FULL===\n明天下午三点见。\n===HUMOR===\n放心，我的咖啡已经",
+    false
+  );
+  assert.equal(sMid.comprehensiveDone, true);
+  assert.equal(sMid.humor, "放心，我的咖啡已经");
+  assert.equal(sMid.humorDone, false);
+
+  const sDone = core.StreamDraftParser.parse(
+    "===BRIEF===\n好的！\n===FULL===\n明天下午三点见。\n===HUMOR===\n放心，我的咖啡已经就位，明天准时上线！",
+    true
+  );
+  assert.equal(sDone.humor, "放心，我的咖啡已经就位，明天准时上线！");
+  assert.equal(sDone.humorDone, true);
+
+  // 3) JSON parsing with humor_zh dedup and labeled fallback
+  const j1 = core.DualReplyParser.parseDualDraft(
+    '{"brief":"Sure!","comprehensive":"Tomorrow at 3 PM works.","humor":"Deal, my calendar approves!","humor_zh":"成交，我的日程表表示赞同！"}'
+  );
+  assert.equal(j1.humor, "Deal, my calendar approves!");
+  assert.equal(j1.humorZh, "成交，我的日程表表示赞同！");
+
+  const jDup = core.DualReplyParser.parseDualDraft(
+    '{"brief":"好","comprehensive":"好的收到","witty":"稳了！","humor_zh":"稳了！"}'
+  );
+  assert.equal(jDup.humor, "稳了！");
+  assert.equal(jDup.humorZh, "");
+
+  const sec3 = core.DualReplyParser.parseDualDraft(
+    "简略版：周五吧。\n全面版：周四有点忙，改到周五下午三点可以吗？\n幽默版：周四日程表挤成早高峰地铁啦，周五下午三点咱们轻松聊？"
+  );
+  assert.match(sec3.humor, /早高峰地铁/);
+  assert.equal(core.DualReplyParser.cleanSingleText("幽默版：「哈哈没问题！」"), "哈哈没问题！");
+
+  // 4) Prompts toggle & custom humorGuidance & more_humorous refine action
+  const cfgOn = core.normalizeConfig({ enableHumorReply: true, humorGuidance: "善意俏皮一点" });
+  const cfgOff = core.normalizeConfig({ enableHumorReply: false, humorGuidance: "善意俏皮一点" });
+
+  const sOn = core.buildStreamDualReplyPrompt("Hi", "明天聊", core.STYLES.natural, core.INTENTS.agree, core.LANGUAGES.zh, cfgOn);
+  assert.match(sOn, /===HUMOR===/);
+  assert.match(sOn, /善意俏皮一点/);
+  assert.match(sOn, /三段格式/);
+
+  const sOff = core.buildStreamDualReplyPrompt("Hi", "明天聊", core.STYLES.natural, core.INTENTS.agree, core.LANGUAGES.zh, cfgOff);
+  assert.ok(!sOff.includes("===HUMOR==="));
+  assert.match(sOff, /两段格式/);
+
+  const jOnZh = core.buildDualReplyPrompt("Hi", "", core.STYLES.natural, core.INTENTS.auto, core.LANGUAGES.en, { ...cfgOn, showChinesePreview: true });
+  assert.match(jOnZh, /"humor"/);
+  assert.match(jOnZh, /"humor_zh"/);
+
+  const jOff = core.buildDualReplyPrompt("Hi", "", core.STYLES.natural, core.INTENTS.auto, core.LANGUAGES.en, cfgOff);
+  assert.ok(!jOff.includes('"humor"'));
+
+  const moreHumorous = core.REFINE_ACTIONS.find((a) => a.id === "more_humorous");
+  assert.ok(moreHumorous, "REFINE_ACTIONS should include more_humorous");
+  assert.equal(moreHumorous.label, "更幽默");
+  assert.match(core.buildRefinePrompt("Hi", "Ok", moreHumorous, cfgOn), /更幽默/);
 });

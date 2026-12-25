@@ -264,6 +264,11 @@ enum class RefineAction(
         label = "更委婉",
         instruction = "保留核心意思不变，把语气改得更温和、顾及对方感受、更容易接受。",
     ),
+    MORE_HUMOROUS(
+        id = "more_humorous",
+        label = "更幽默",
+        instruction = "保留核心意思与分寸感，加入恰到好处的善意幽默、轻松俏皮或温和自嘲，让对方感受到善意与轻松的交流氛围（自然得体、不油腻、不冒犯）。",
+    ),
     MORE_FORMAL(
         id = "more_formal",
         label = "更正式",
@@ -298,6 +303,7 @@ enum class RefineAction(
 
 const val DEFAULT_BRIEF_GUIDANCE = "1～2句话，直奔核心要点，口语自然、简洁利落，适合快速回复"
 const val DEFAULT_COMPREHENSIVE_GUIDANCE = "回应完整周全、条理清晰，涵盖对方关切点、必要说明与下一步建议，适合重要或复杂沟通"
+const val DEFAULT_HUMOR_GUIDANCE = "轻松幽默、善意风趣，用恰到好处的俏皮或温柔自嘲拉近距离、缓和气氛，既传递核心意思又让人会心一笑（不油腻、不冒犯、不阴阳怪气）"
 
 data class GenCredentials(
     val kind: APIKind,
@@ -318,6 +324,8 @@ data class JevConfig(
     val defaultLanguage: ReplyLanguage = ReplyLanguage.AUTO,
     val briefGuidance: String = DEFAULT_BRIEF_GUIDANCE,
     val comprehensiveGuidance: String = DEFAULT_COMPREHENSIVE_GUIDANCE,
+    val enableHumorReply: Boolean = true,
+    val humorGuidance: String = DEFAULT_HUMOR_GUIDANCE,
     val userProfile: String = "",
     val autoSwitchOnEdit: Boolean = true,
     val showChinesePreview: Boolean = false,
@@ -344,6 +352,8 @@ data class JevConfig(
         put("defaultLanguage", defaultLanguage.id)
         put("briefGuidance", briefGuidance)
         put("comprehensiveGuidance", comprehensiveGuidance)
+        put("enableHumorReply", enableHumorReply)
+        put("humorGuidance", humorGuidance)
         put("userProfile", userProfile)
         put("autoSwitchOnEdit", autoSwitchOnEdit)
         put("showChinesePreview", showChinesePreview)
@@ -367,6 +377,9 @@ data class JevConfig(
                     .ifBlank { DEFAULT_BRIEF_GUIDANCE },
                 comprehensiveGuidance = o.optString("comprehensiveGuidance", DEFAULT_COMPREHENSIVE_GUIDANCE)
                     .ifBlank { DEFAULT_COMPREHENSIVE_GUIDANCE },
+                enableHumorReply = o.optBoolean("enableHumorReply", true),
+                humorGuidance = o.optString("humorGuidance", DEFAULT_HUMOR_GUIDANCE)
+                    .ifBlank { DEFAULT_HUMOR_GUIDANCE },
                 userProfile = o.optString("userProfile", ""),
                 autoSwitchOnEdit = o.optBoolean("autoSwitchOnEdit", true),
                 // 从 v1.1.0 升级到 v1.2.0 时迁移为默认极速纯正文流式，后续用户开关会永久保留

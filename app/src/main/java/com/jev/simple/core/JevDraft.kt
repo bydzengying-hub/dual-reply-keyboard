@@ -29,7 +29,8 @@ class JevDraft(private val cfg: JevConfig) {
             language = language,
             cfg = cfg,
         )
-        return callStream(prompt, maxTokens = STREAM_MAX_TOKENS, onDelta = onDelta)
+        val maxTokens = if (cfg.enableHumorReply) STREAM_MAX_TOKENS_WITH_HUMOR else STREAM_MAX_TOKENS
+        return callStream(prompt, maxTokens = maxTokens, onDelta = onDelta)
     }
 
     suspend fun streamPolishDraft(
@@ -46,7 +47,8 @@ class JevDraft(private val cfg: JevConfig) {
             cfg = cfg,
             userDraftHint = userHint,
         )
-        return callStream(prompt, maxTokens = STREAM_MAX_TOKENS, onDelta = onDelta)
+        val maxTokens = if (cfg.enableHumorReply) STREAM_MAX_TOKENS_WITH_HUMOR else STREAM_MAX_TOKENS
+        return callStream(prompt, maxTokens = maxTokens, onDelta = onDelta)
     }
 
     suspend fun generateDualReply(
@@ -64,7 +66,8 @@ class JevDraft(private val cfg: JevConfig) {
             language = language,
             cfg = cfg,
         )
-        val raw = call(prompt, maxTokens = MAX_TOKENS)
+        val maxTokens = if (cfg.enableHumorReply) MAX_TOKENS_WITH_HUMOR else MAX_TOKENS
+        val raw = call(prompt, maxTokens = maxTokens)
         return DualReplyParser.parseDualDraft(raw)
     }
 
@@ -81,7 +84,8 @@ class JevDraft(private val cfg: JevConfig) {
             cfg = cfg,
             userDraftHint = userHint,
         )
-        val raw = call(prompt, maxTokens = MAX_TOKENS)
+        val maxTokens = if (cfg.enableHumorReply) MAX_TOKENS_WITH_HUMOR else MAX_TOKENS
+        val raw = call(prompt, maxTokens = maxTokens)
         return DualReplyParser.parseDualDraft(raw)
     }
 
@@ -218,7 +222,9 @@ class JevDraft(private val cfg: JevConfig) {
     companion object {
         private const val TEMPERATURE = 0.7
         private const val MAX_TOKENS = 1500
+        private const val MAX_TOKENS_WITH_HUMOR = 2100
         private const val STREAM_MAX_TOKENS = 750
+        private const val STREAM_MAX_TOKENS_WITH_HUMOR = 1100
         private const val REFINE_MAX_TOKENS = 600
         private const val TRANSLATE_MAX_TOKENS = 420
 
